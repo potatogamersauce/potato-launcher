@@ -1,0 +1,211 @@
+// Potato - starting the game and preparing shaders.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+/// Starts the game in one mode with Potato's options and waits for it.
+class Runner
+{
+    /// The game's own menu writes this file when Restart was chosen there.
+    static string AgainFile { get { return Path.Combine(App.LogsDir, "restart.txt"); } }
+    public bool Again;
+    public string Mode, LogPath; public LogReader Live; public DateTime Began; public int ProcessId; public uint ExitCode;
+    public event Action<Runner, string> Ended; // text is set when something went wrong
+
+    /// Everything that has to be right before a start. Returns the problem, or null.
+    public static string Problem(string mode)
+    {
+        if (!File.Exists(App.GameExe)) return "The game was not found in:\n" + App.GameDir + "\n\nChoose the game folder in Setup.";
+        string home = App.RunDir(mode);
+        foreach (var need in new[] { App.EngineExe(mode), Path.Combine(home, @"D3D12\D3D12Core.dll"), App.ShaderDir(mode) })
+            if (!File.Exists(need) && !Directory.Exists(need)) return "A Potato file is missing:\n" + need;
+        string busy = App.Busy(); if (busy == "game") return "The game is already running. Close it first.";
+        if (busy == "shaders") return "Another launcher is compiling shaders. Wait until it is done, because both would slow each other down.";
+        return null;
+    }
+    public static long FreeGb(string mode) { try { return new DriveInfo(Path.GetPathRoot(App.CacheDir(mode))).AvailableFreeSpace >> 30; } catch { return 999; } }
+
+    public static string Command(string mode)
+    {
+        string budget = App.Get("fast", "stream_budget", ""); int mb;
+        var cmd = new StringBuilder("\"" + App.EngineExe(mode) + "\" run \"" + App.GameExe + "\" --execute --console " + App.Console);
+        if (int.TryParse(budget, out mb)) cmd.Append(" --stream-budget ").Append(mb);
+        if (int.TryParse(App.Get("game", "card_limit", ""), out mb)) cmd.Append(" --card-budget ").Append(mb);
+        if (App.Get("game", "skip_intro", "1") == "1") cmd.Append(" -- -skipToIIS");
+        return cmd.ToString();
+    }
+
+    public static Dictionary<string, string> Options(string mode)
+    {
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (DictionaryEntry e in Environment.GetEnvironmentVariables())
+        {
+            string k = (string)e.Key; // options left over from another program must not leak in
+            if (!Regex.IsMatch(k, "^LARP_", RegexOptions.IgnoreCase)) env[k] = (string)e.Value;
+        }
+        string home = App.EngineDir(mode);
+        env["LARP_GAME_DIR"] = App.GameDir; env["LARP_DATA_DIR"] = App.DataDir; env["LARP_CACHE_DIR"] = App.CacheDir(mode);
+        env["LARP_SHADER_REPLACE"] = App.ShaderDir(mode);
+        env["LARP_DLSS_PATH"] = Path.Combine(home, "dlss"); env["LARP_XESS_PATH"] = Path.Combine(home, "xess");
+        if (Directory.Exists(Path.Combine(home, "fsr"))) env["LARP_FSR_PATH"] = Path.Combine(home, "fsr");
+        if (Directory.Exists(Path.Combine(home, "streamline"))) env["LARP_STREAMLINE_DIR"] = Path.Combine(home, "streamline");
+        if (File.Exists(Path.Combine(home, "SDL3.dll"))) env["LARP_SDL_PATH"] = home;
+
+        string mods = App.Get("potato", "mods_folder", "");
+        if (mods == "") env["LARP_NO_MODS"] = "1"; else env["LARP_MODS_DIR"] = App.Full(mods);
+        var owned = App.AddOns.Where(a => App.Get("potato", a.Key, "1") == "1").Select(a => a.Value).ToArray(); if (owned.Length > 0) env["LARP_OWNED"] = string.Join(",", owned);
+        string keys = App.KeysFile(mode); if (File.Exists(keys)) env["LARP_CONTROLS_INI"] = keys;
+        if (mode == "performance") env["LARP_RT_OFF"] = "1";
+        // Below this many frames a second far and small things are thinned until the scene is light again.
+        string floor = App.Get("game", "keep_fps", "auto"); env["LARP_FLOOR_FPS"] = floor != "auto" ? floor : mode == "high" ? "22" : mode == "ultra" ? "28" : "18";
+        env["LARP_RESTART_FILE"] = AgainFile; env["LARP_ONLY_DRAWN"] = "1";
+
+        // XeSS frame generation is chosen before the engine reads settings.ini.
+        var ini = IniFile.Load(GameSettings.FilePath, false); string fg = ini.Get(null, "frame_generation") ?? "off";
+        if (ini.Get(null, "frame_generator") == "xess" && fg != "off") env["LARP_XESS_FG"] = fg.TrimEnd('x');
+        // Without Reflex the driver's own low latency mode holds back each picture XeSS presents, and the card waits.
+        env["LARP_REFLEX_WITH_XEFG"] = "1";
+        foreach (var kv in App.Config.Items("fast").Concat(App.Config.Items(mode)))
+            if (Regex.IsMatch(kv.Key, "^(LARP|MIMALLOC)_")) { if (kv.Value == "") env.Remove(kv.Key); else env[kv.Key] = kv.Value; }
+        return env;
+    }
+
+    public void Start(string mode, bool backup)
+    {
+        Mode = mode; Directory.CreateDirectory(App.DataDir); Directory.CreateDirectory(App.CacheDir(mode)); Directory.CreateDirectory(App.LogsDir);
+        Shaders.Seed(mode); if (backup) Saves.Backup(Saves.Keep);
+        foreach (var f in Directory.GetFiles(App.LogsDir, "play-*.log").OrderByDescending(f => Path.GetFileName(f)).Skip(14).ToArray()) try { File.Delete(f); } catch { }
+        LogPath = Path.Combine(App.LogsDir, "play-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + mode + ".log");
+        Live = new LogReader(LogPath); Began = DateTime.UtcNow; File.Delete(AgainFile);
+        App.Log("start mode=" + mode + " budget=" + App.Get("fast", "stream_budget", "auto"));
+        bool slow = App.Get("game", "screen_60hz", "0") == "1" && Native.Refresh(60);
+        IntPtr h = Native.Start(App.EngineExe(mode), Command(mode), App.RunDir(mode), Options(mode), LogPath, out ProcessId);
+        new Thread(() =>
+        {
+            ExitCode = Native.Wait(h); var ran = DateTime.UtcNow - Began; if (slow) Native.Refresh(0);
+            App.Log("ended code=0x" + ExitCode.ToString("X8") + " after " + (int)ran.TotalSeconds + " s");
+            Live.Update(); if (Live.Samples.Count(s => s.Playing) > 10 && Live.ShadersLeft < 20) Shaders.Mark(mode);
+            try { if (File.Exists(AgainFile)) { Again = true; File.Delete(AgainFile); App.Log("restart asked in the game's menu"); } } catch (IOException) { }
+            string wrong = ExitCode == 0 || Killed || Again ? null : ran.TotalSeconds < 120
+                ? "The game closed while it was starting (code 0x" + ExitCode.ToString("X8") + ")." : "The game stopped by itself (code 0x" + ExitCode.ToString("X8") + "). Your last autosave is kept.";
+            var e = Ended; if (e != null) e(this, wrong);
+        }) { IsBackground = true, Name = "game" }.Start();
+    }
+    public bool Killed;
+    public IntPtr Window { get { return Native.MainWindow(ProcessId); } }
+    /// Asks the game to close the normal way, as if its window's close button was pressed.
+    public bool Close() { var w = Window; return w != IntPtr.Zero && Native.PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero); }
+    public void Kill() { Killed = true; try { Process.GetProcessById(ProcessId).Kill(); } catch { } }
+}
+
+/// Preparing shaders. All modes share the compiled files; what the game really draws with is on a list, and Potato comes with
+/// one to start from, so that a new player does not wait for the many shaders the game makes and never uses.
+class Shaders
+{
+    const string Seen = "drawn-pipelines.txt";
+    static string Lists(string mode) { return Path.Combine(App.CacheDir(mode), "pipelines"); }
+    static string Stamp(string mode) { var f = new FileInfo(App.EngineExe(mode)); return f.Exists ? f.Length + " " + f.LastWriteTimeUtc.Ticks + " " + App.Console : ""; }
+    static string Marker(string mode, bool all) { return Path.Combine(App.CacheDir(mode), (all ? "prepared-all" : "prepared") + (App.Store(mode) == "performance" ? "-performance" : "") + ".txt"); }
+    /// True when this mode's shaders were prepared for the engine files that are there now.
+    public static bool Ready(string mode, bool all = false) { try { return File.ReadAllText(Marker(mode, all)) == Stamp(mode); } catch { return false; } }
+    public static void Mark(string mode, bool all = false) { try { File.WriteAllText(Marker(mode, all), Stamp(mode)); if (all) File.WriteAllText(Marker(mode, false), Stamp(mode)); } catch { } }
+    public static int Known(string mode) { try { return File.ReadLines(Path.Combine(Lists(mode), Seen)).Count(); } catch { return 0; } }
+    public static long Size(string mode) { return Files.Size(Path.Combine(App.CacheDir(mode), "shaders")) + Files.Size(Lists(mode)); }
+    public static void Clear(string mode)
+    {
+        foreach (var d in new[] { Path.Combine(App.CacheDir(mode), "shaders"), Lists(mode) })
+        {
+            if (!Directory.Exists(d)) continue; // the small lists stay: without them nothing could be prepared again
+            foreach (var x in Directory.GetDirectories(d)) Directory.Delete(x, true);
+            foreach (var f in Directory.GetFiles(d).Where(f => !Regex.IsMatch(Path.GetFileName(f), @"^(created|drawn|quad)-"))) File.Delete(f);
+        }
+        foreach (var m in App.Stores) foreach (var all in new[] { true, false }) File.Delete(Marker(m, all));
+    }
+    /// Adds the lists Potato comes with to the player's own. Returns how many were new.
+    public static int Seed(string mode)
+    {
+        int n = 0; Directory.CreateDirectory(Lists(mode));
+        foreach (var name in new[] { Seen, "quad-pipelines.txt" })
+        {
+            string from = Path.Combine(App.Root, "defaults", name), own = Path.Combine(Lists(mode), name), mark = own + ".added"; if (!File.Exists(from) || File.Exists(mark)) continue;
+            var have = new HashSet<string>(File.Exists(own) ? File.ReadAllLines(own).Select(l => l.Trim()) : new string[0]); var add = new StringBuilder();
+            foreach (var l in File.ReadAllLines(from).Select(l => l.Trim())) if (Regex.IsMatch(l, "^[0-9a-f]{32}$") && have.Add(l)) { add.Append(l).Append('\n'); n++; }
+            bool open = File.Exists(own) && new FileInfo(own).Length > 0 && !File.ReadAllText(own).EndsWith("\n"); File.AppendAllText(own, (open ? "\n" : "") + add); File.WriteAllText(mark, "");
+        }
+        return n;
+    }
+    /// Before the first game there is nothing to prepare from: the game itself tells the engine what its shaders look like.
+    public static bool Fresh(string mode) { var f = new FileInfo(Path.Combine(Lists(mode), "created-pipelines.bin")); return !f.Exists || f.Length < 100000; }
+
+    // ---- preparing ---------------------------------------------------------------
+    public string[] Queue; public bool All; public string Mode, Text = ""; public int Done, Total; public DateTime Began, ModeBegan; public event Action Changed; public event Action<string> Ended;
+    Process p; volatile bool stop;
+    public double Part { get { return Total > 0 ? (double)Done / Total : 0; } }
+    public string Left { get { double s = (DateTime.Now - ModeBegan).TotalSeconds; if (Part < 0.02 || s < 20) return ""; var t = TimeSpan.FromSeconds(s * (1 - Part) / Part); return "about " + (t.TotalMinutes < 1 ? "a minute" : t.TotalHours < 1 ? (int)Math.Ceiling(t.TotalMinutes) + " min" : t.TotalHours.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " h") + " left"; } }
+
+    public void Start(IEnumerable<string> modes, bool all)
+    {
+        Queue = modes.ToArray(); All = all; Began = DateTime.Now;
+        new Thread(() =>
+        {
+            string wrong = null;
+            try { foreach (var m in Queue) { if (stop) break; wrong = One(m); if (wrong != null) break; } } catch (Exception e) { App.Log("ERROR " + e); wrong = e.Message; }
+            var h = Ended; if (h != null) h(stop ? "" : wrong);
+        }) { IsBackground = true, Name = "shaders" }.Start();
+    }
+    string One(string mode)
+    {
+        string wrong = Runner.Problem(mode); if (wrong != null) return wrong.Replace("\n", " ");
+        Mode = mode; Done = Total = 0; marked = false; Text = "Starting"; ModeBegan = DateTime.Now; Tell(); int added = Seed(mode); App.Log("shaders " + mode + (All ? " everything" : "") + " start, " + added + " added to the list");
+        // Three quarters of the threads: about as fast as all of them on a laptop, with less heat and a usable desktop.
+        int jobs = Math.Max(2, Environment.ProcessorCount * 3 / 4); string game = " \"" + App.GameDir + "\"";
+        string args = "precompile --jobs " + jobs + (All ? game : "");
+        var i = new ProcessStartInfo(App.EngineExe(mode), args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = App.RunDir(mode) };
+        i.EnvironmentVariables.Clear(); foreach (var kv in Runner.Options(mode)) i.EnvironmentVariables[kv.Key] = kv.Value; i.EnvironmentVariables["LARP_PRECOMPILE_PROGRESS"] = "1"; if (All) i.EnvironmentVariables.Remove("LARP_ONLY_DRAWN");
+        using (var log = new StreamWriter(Path.Combine(App.LogsDir, "shaders-" + mode + ".log")) { AutoFlush = true })
+        using (p = new Process { StartInfo = i })
+        {
+            DataReceivedEventHandler h = (o, a) => { if (a.Data == null) return; string l = Regex.Replace(a.Data, "\x1b\\[[0-9;]*m", "").Trim(); if (l == "") return; lock (log) log.WriteLine(DateTime.Now.ToString("HH:mm:ss ") + l); Read(l); };
+            p.OutputDataReceived += h; p.ErrorDataReceived += h; p.Start(); try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+            p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit(); int code = p.ExitCode; p = null;
+            App.Log("shaders " + mode + " ended code=" + code + " after " + (int)(DateTime.Now - ModeBegan).TotalSeconds + " s");
+            if (stop) return null; if (code != 0) return "Preparing shaders for " + App.Name(mode) + " stopped with code " + code + ". Details are in logs\\shaders-" + mode + ".log.";
+        }
+        Mark(mode, All); return null;
+    }
+    DateTime told; bool marked;
+    void Read(string l)
+    {
+        bool mark = l.StartsWith("PROGRESS"); marked |= mark; // once an engine gives real progress lines, only those count
+        var m = Regex.Match(l, @"(\d[\d,]*) ?(?:/|of) ?(\d[\d,]*)"); if (m.Success && (mark || !marked && !l.Contains(" INFO ") && !l.Contains(" WARN "))) { int d, t; if (int.TryParse(m.Groups[1].Value.Replace(",", ""), out d) && int.TryParse(m.Groups[2].Value.Replace(",", ""), out t) && t >= d && t > 0) { if (t != Total) ModeBegan = DateTime.Now; Done = d; Total = t; Text = d.ToString("N0") + " of " + t.ToString("N0"); } }
+        else { m = Regex.Match(l, @"files scanned: (\d+)"); if (m.Success) Text = "Reading the game files, " + m.Groups[1].Value; }
+        if ((DateTime.Now - told).TotalMilliseconds > 700) Tell();
+    }
+    void Tell() { told = DateTime.Now; var h = Changed; if (h != null) h(); }
+    public void Stop() { stop = true; try { var x = p; if (x != null) x.Kill(); } catch { } }
+}
+
+static class Tools
+{
+    /// Newest logs and the settings in one zip, for asking for help.
+    public static string Bundle(string to)
+    {
+        if (File.Exists(to)) File.Delete(to);
+        using (var z = ZipFile.Open(to, ZipArchiveMode.Create))
+            foreach (var f in new DirectoryInfo(App.LogsDir).GetFiles("*.log").OrderByDescending(f => f.LastWriteTime).Take(6).Select(f => f.FullName).Concat(new[] { GameSettings.FilePath, Path.Combine(App.Root, "potato.ini") }).Where(File.Exists))
+                using (var from = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) using (var e = z.CreateEntry(Path.GetFileName(f)).Open()) from.CopyTo(e);
+        return to;
+    }
+    /// The programs that use the most memory, when little is free.
+    public static string Heavy()
+    {
+        return string.Join(", ", Process.GetProcesses().GroupBy(p => p.ProcessName).Select(g => { long b = 0; foreach (var p in g) try { b += p.PrivateMemorySize64; } catch { } return new { g.Key, b }; }).Where(x => !new[] { "Memory Compression", "Potato", "Potato-check", "larp" }.Contains(x.Key)).OrderByDescending(x => x.b).Take(3).Select(x => x.Key + " (" + Files.Nice(x.b) + ")"));
+    }
+}

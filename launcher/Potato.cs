@@ -1,0 +1,94 @@
+// Potato - program start.
+//   Potato.exe            opens the launcher
+//   Potato.exe --play     goes straight into the game
+// Also: --mode=performance|balanced|high|ultra and --set:section.key=value for one run, --check prints what would be started,
+// --page=Name opens a page, --shots=folder saves a picture of every page and closes, --no-backup, --quiet.
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+[assembly: AssemblyTitle("Potato")]
+[assembly: AssemblyCompany("Alyong")]
+[assembly: AssemblyFileVersion("5.0.0.0")]
+[assembly: AssemblyProduct("Potato")]
+[assembly: AssemblyDescription("Console game launcher tuned for 4 GB graphics cards")]
+[assembly: AssemblyVersion("5.0.0.0")]
+
+static class Program
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        App.Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'); App.Quiet = args.Contains("--quiet"); bool check = args.Contains("--check"), created;
+        using (var one = new Mutex(true, "Potato-5-starter", out created))
+        using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, "Potato-5-show"))
+        {
+            if (!created && !check && !args.Any(a => a.StartsWith("--shots="))) { show.Set(); return 0; } // a second start brings the first one to the front
+            try
+            {
+                string ini = Path.Combine(App.Root, "potato.ini"); if (!File.Exists(ini)) throw new FileNotFoundException("potato.ini is missing. It must be next to Potato.exe.");
+                App.Config = IniFile.Load(ini, true); Directory.CreateDirectory(App.LogsDir); bool once = false;
+                foreach (var a in args)
+                {
+                    if (a.StartsWith("--set:"))
+                    {
+                        int eq = a.IndexOf('='), dot = a.IndexOf('.'); if (dot < 7 || eq < dot + 2) throw new FormatException("Potato cannot read this option:\n" + a);
+                        App.Config.Set(a.Substring(6, dot - 6), a.Substring(dot + 1, eq - dot - 1), a.Substring(eq + 1)); once = true;
+                    }
+                    if (a.StartsWith("--mode=")) { App.Config.Set("potato", "mode", a.Substring(7)); once = true; }
+                    if (a.StartsWith("--engine=") && Regex.IsMatch(a.Substring(9), "^[a-z0-9-]+$")) { App.Trial = a.Substring(9); once = true; }
+                    if (a.StartsWith("--card=")) { Hardware.Pretend(a.Substring(7)); once = true; } // tries the settings of another card: name;maker;GB;ray tracing
+                }
+                if (once) App.Config.Path = Path.Combine(App.LogsDir, "one-run.ini"); // options for one run never reach potato.ini
+                App.Upgrade();
+                Catalog.Load(); GameSettings.Load();
+                if (args.Contains("--fit") && once && Hardware.Best() != null) Hardware.Fit(Hardware.Best());
+                if (check) return Check();
+                var prepare = args.FirstOrDefault(a => a == "--prepare" || a.StartsWith("--prepare=")); if (prepare != null) return Prepare(prepare == "--prepare" ? App.Stores : prepare.Substring(10).Split(','));
+                return Run(args, show);
+            }
+            catch (Exception e)
+            {
+                App.Log("ERROR " + e); if (App.Quiet || check) Console.Error.WriteLine(e.Message); else MessageBox.Show("Potato could not start.\n\n" + e.Message, "Potato", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return 1;
+            }
+        }
+    }
+    static int Check()
+    {
+        string e = App.Mode, wrong = Runner.Problem(e); var c = Hardware.Best(); if (c != null) Console.WriteLine("card    " + c.Id + ", mesh shaders " + c.MeshShaders + ", ray tracing " + c.RayTracing + ", " + Hardware.Size(c) + " settings"); Console.WriteLine("mode    " + e + "\ncommand " + Runner.Command(e)); if (wrong != null) Console.WriteLine("problem " + wrong.Replace("\n", " "));
+        foreach (var kv in Runner.Options(e).Where(k => k.Key.StartsWith("LARP_")).OrderBy(k => k.Key)) Console.WriteLine("  " + kv.Key + "=" + kv.Value);
+        return 0;
+    }
+    /// Prepares shaders without opening the launcher. Potato.exe --prepare, or for some modes only: --prepare=balanced,performance
+    static int Prepare(string[] modes)
+    {
+        var done = new ManualResetEvent(false); string wrong = null; var s = new Shaders();
+        s.Ended += e => { wrong = e; done.Set(); }; s.Start(App.Modes.Where(m => modes.Contains(m) && Runner.Problem(m) == null).OrderBy(m => m != App.Store(App.Mode)), false); done.WaitOne();
+        App.Log("shaders prepared" + (wrong == null ? "" : ", problem: " + wrong)); return wrong == null ? 0 : 1;
+    }
+    static int Run(string[] args, EventWaitHandle show)
+    {
+        AppDomain.CurrentDomain.UnhandledException += (o, e) => App.Log("ERROR " + e.ExceptionObject);
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher)); // so work done in the background reports back to this thread
+        // Potato is drawn by the processor, so it takes no video memory away from the game.
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+        app.Resources = (ResourceDictionary)XamlReader.Load(App.Resource("theme.xaml"));
+        app.DispatcherUnhandledException += (o, e) => { App.Log("ERROR " + e.Exception); e.Handled = true; };
+        bool play = args.Contains("--play"); var ui = new Launcher(play); app.MainWindow = ui.Win;
+        new Thread(() => { while (true) { show.WaitOne(); ui.Win.Dispatcher.BeginInvoke(new Action(() => { ui.Win.Show(); ui.Win.WindowState = WindowState.Normal; ui.Win.Activate(); })); } }) { IsBackground = true }.Start();
+        var page = args.FirstOrDefault(a => a.StartsWith("--page=")); if (page != null) { var nav = ui.Win.FindName("Nav" + page.Substring(7)) as System.Windows.Controls.RadioButton; if (nav != null) nav.IsChecked = true; }
+        if (play) ui.Win.Dispatcher.BeginInvoke(new Action(() => ui.Play(!args.Contains("--no-backup"))));
+        var shots = args.FirstOrDefault(a => a.StartsWith("--shots=")); if (shots != null) ui.Win.Loaded += delegate { ui.Shots(shots.Substring(8)); };
+        return app.Run(ui.Win);
+    }
+}

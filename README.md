@@ -1,0 +1,79 @@
+<p align="center"><img src="launcher/setup/pictures/banner.jpg" alt="Potato" width="100%"></p>
+
+<h1 align="center">Potato</h1>
+
+<p align="center"><b>An Xbox Series compatibility launcher and engine for Windows, made for modest graphics cards.</b><br>Made by Alyong</p>
+
+<p align="center">
+<a href="https://github.com/potatogamersauce/potato-launcher/releases/latest"><b>Download the installer or the portable zip</b></a>
+&nbsp;·&nbsp; <a href="#start">Start</a> &nbsp;·&nbsp; <a href="#modes">Modes</a> &nbsp;·&nbsp; <a href="#good-to-know">Good to know</a> &nbsp;·&nbsp; <a href="#build">Build</a>
+</p>
+
+<p align="center"><img src="launcher/setup/pictures/launcher.png" alt="The Potato launcher" width="85%"></p>
+
+> **Unofficial fan project.** There are no game files here, and Potato does not get you a game: you need your own copy. It is not made,
+> approved or supported by Microsoft, by the makers of any game, or by the authors of the projects it is based on.
+
+## What you get
+
+- **Four modes, one engine.** Pick the one for your card, or let Potato pick
+- **Lighter heavy scenes.** When the frame rate drops, far and small things become simpler until the scene is light again
+- **Frame generation.** XeSS by default, with FSR and DLSS as options
+- **Fewer stutters.** Shaders are prepared before you play
+- **Its own menu in the game.** `F10` for settings, restart and quit, `F9` for the performance panel
+- **Save copies.** One is made at every start
+
+## Start
+
+1. Get `Potato-Setup.exe`, or the portable zip, from [Releases](https://github.com/potatogamersauce/potato-launcher/releases/latest).
+2. Choose the folder of your game: the one with `game_scarlett_master.exe`. Potato is built for and tested with that one game only.
+3. Keep the mode it suggests, let it prepare the shaders once, and press **Play**.
+
+Windows may warn about an unknown publisher, as the files are not signed. `SHA256SUMS.txt` in the release lets you check them.
+
+## Modes
+
+| Mode | For | Ray tracing |
+| --- | --- | --- |
+| Performance | GTX and other cards without ray tracing, 4 to 12 GB | off |
+| **Performance Quality** | RTX cards with 4 GB | on |
+| Quality | RTX cards with 6 GB | on |
+| Ultra Quality | RTX cards with 8 to 24 GB | on |
+
+## Good to know
+
+- Tested on one PC: an RTX 3050 laptop with 4 GB, in Performance Quality. The other modes have not been played on the cards they are for
+- There the game itself drew about 22 frames a second in the last test, before frame generation. Very busy places can be much slower;
+  the [changelog](CHANGELOG.md) has the figures
+- The card needs mesh shaders. GTX 10 and older do not have them and will probably not work
+- Prepared shaders and textures take up to 20 GB
+
+## Based on
+
+The engine is a **modified version of [AMER](https://github.com/MorizBrasco/amer) v6.0.3** by Moriz Brasco, which is based on
+[larp](https://github.com/larpcity/larp). It is not an official AMER release. What was changed, and when, is in
+[engine/POTATO-CHANGES.md](engine/POTATO-CHANGES.md); the authors are named in [NOTICE](NOTICE) and [CREDITS.md](CREDITS.md).
+
+## Build
+
+<details><summary>For developers</summary>
+
+You need Windows 11, Rust (the version in `engine/rust-toolchain.toml`), the Visual Studio C++ build tools, a Windows SDK with
+`dxc.exe`, the .NET 8 SDK and Git Bash.
+
+```
+bash build.sh engine       # engine/target/final/release/larp.exe and engine/target/shader-replace*
+bash build.sh launcher     # out/Potato.exe
+bash build.sh installer    # out/Potato-Setup.exe
+```
+
+`engine/` is the engine, in Rust. `launcher/` is the launcher, in C# (WPF, .NET Framework 4.8, which Windows includes), and
+`launcher/setup/` the installer. The installer also needs a few files from Microsoft and SDL; [redist/README.md](redist/README.md)
+says which. NVIDIA's, Intel's and AMD's upscaling files are not part of this project: the launcher gets them from their makers when
+the player agrees, and checks every file.
+
+</details>
+
+## Licence
+
+GPL-3.0-or-later, see [LICENSE](LICENSE). If you pass Potato on, pass on its source code, the notices and the credits as well.

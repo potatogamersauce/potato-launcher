@@ -1,0 +1,14 @@
+/out/
+target/
+/redist/*
+!/redist/README.md
+# never the game, its shaders, saves or anyone's own files
+/data/
+/cache/
+/logs/
+/mods/
+/sets/
+/save-backups/
+*.log
+*.sav
+.env
