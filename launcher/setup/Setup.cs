@@ -20,12 +20,12 @@ using System.Windows.Media.Imaging;
 [assembly: AssemblyProduct("Potato")]
 [assembly: AssemblyCompany("Alyong")]
 [assembly: AssemblyDescription("Installs Potato, an Xbox Series compatibility launcher")]
-[assembly: AssemblyFileVersion("5.0.0.0")]
-[assembly: AssemblyVersion("5.0.0.0")]
+[assembly: AssemblyFileVersion("5.0.1.0")]
+[assembly: AssemblyVersion("5.0.1.0")]
 
 static class Setup
 {
-    const string Version = "5.0", GameFile = "game_scarlett_master.exe", ListFile = "installed-files.txt", Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Potato";
+    const string Version = "5.0.1", GameFile = "game_scarlett_master.exe", ListFile = "installed-files.txt", Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Potato";
     /// The player's own files: an update leaves them as they are.
     static readonly string[] own = { "potato.ini", "controls.ini" };
     static Stream Res(string n) { return Assembly.GetExecutingAssembly().GetManifestResourceStream(n); }
@@ -39,9 +39,11 @@ static class Setup
         {
             if (!pack) return Uninstall(silent, args.Contains("--cache"), opt("root"));
             if (!silent) { new Application().Run(new Wizard()); return 0; }
-            Install(opt("to"), opt("game"), !args.Contains("--no-links"), delegate { }); return 0;
+            // An update that the launcher started: it waits for the launcher to go, and opens it again.
+            int pid; if (int.TryParse(opt("wait") ?? "", out pid)) try { using (var p = Process.GetProcessById(pid)) p.WaitForExit(30000); } catch (ArgumentException) { }
+            Install(opt("to"), opt("game"), !args.Contains("--no-links"), delegate { }); if (args.Contains("--open")) Process.Start(new ProcessStartInfo(Path.Combine(opt("to"), "Potato.exe")) { WorkingDirectory = opt("to") }); return 0;
         }
-        catch (Exception e) { if (silent) Console.Error.WriteLine(e.Message); else MessageBox.Show(e.Message, "Potato", MessageBoxButton.OK, MessageBoxImage.Warning); return 1; }
+        catch (Exception e) { if (silent && !args.Contains("--open")) Console.Error.WriteLine(e.Message); else MessageBox.Show(e.Message, "Potato", MessageBoxButton.OK, MessageBoxImage.Warning); return 1; }
     }
 
     /// The fixed drive with the most room, as the prepared shaders and textures take up to 20 GB.
@@ -67,7 +69,7 @@ static class Setup
             foreach (var e in all)
             {
                 string name = e.FullName.Replace('/', '\\'), file = Path.GetFullPath(Path.Combine(to, name)); if (!file.StartsWith(to + "\\", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("A file in the installer has a bad name.");
-                if (!(own.Contains(name) && File.Exists(file)))
+                if (!(own.Contains(name) && File.Exists(file)) && !Same(e, file))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(file)); string t = file + ".new"; e.ExtractToFile(t, true); File.Delete(file); File.Move(t, file);
                 }
@@ -82,6 +84,17 @@ static class Setup
         {
             k.SetValue("DisplayName", "Potato"); k.SetValue("Publisher", "Alyong"); k.SetValue("DisplayVersion", Version); k.SetValue("DisplayIcon", Path.Combine(to, "Potato.exe")); k.SetValue("InstallLocation", to);
             k.SetValue("UninstallString", "\"" + Path.Combine(to, "Uninstall.exe") + "\""); k.SetValue("NoModify", 1); k.SetValue("NoRepair", 1);
+        }
+    }
+    /// A file that is the same already stays untouched, its date too: the engine takes a new date of some files for a change and
+    /// would make all shaders again.
+    static bool Same(ZipArchiveEntry e, string file)
+    {
+        if (!File.Exists(file) || new FileInfo(file).Length != e.Length) return false; byte[] a = new byte[1 << 16], b = new byte[1 << 16];
+        using (var x = new BufferedStream(e.Open(), 1 << 16)) using (var y = File.OpenRead(file)) while (true)
+        {
+            int n = 0, k; while (n < a.Length && (k = x.Read(a, n, a.Length - n)) > 0) n += k; int m = 0; while (m < n && (k = y.Read(b, m, n - m)) > 0) m += k;
+            if (m != n) return false; for (int i = 0; i < n; i++) if (a[i] != b[i]) return false; if (n < a.Length) return true;
         }
     }
     static string LinkFile(Environment.SpecialFolder where) { return Path.Combine(Environment.GetFolderPath(where), "Potato.lnk"); }

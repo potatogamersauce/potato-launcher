@@ -9,7 +9,7 @@ installer() {
  for f in D3D12/D3D12Core.dll SDL3.dll msvcp140.dll vcruntime140.dll vcruntime140_1.dll; do [ -f "redist/$f" ] || { echo "redist/$f is missing, see redist/README.md"; exit 1; }; done
  [ -f out/Potato.exe ] || launcher; [ -f engine/target/final/release/larp.exe ] || engine; [ -e out/stage ] && { echo "out/stage is there already: move it away first"; exit 1; }
  S=out/stage; mkdir -p $S/engines/fast $S/licences/engine $S/licences/parts; cp out/Potato.exe $S/; cp launcher/setup/{potato.ini,controls.ini,README.txt} $S/; cp -r launcher/setup/defaults $S/defaults
- cp engine/target/final/release/larp.exe redist/*.dll $S/engines/fast/; cp -r redist/D3D12 engine/target/shader-replace engine/target/shader-replace-no-rays $S/engines/fast/
+ cp engine/target/final/release/larp.exe redist/*.dll $S/engines/fast/; cp -r redist/D3D12 engine/target/shader-replace engine/target/shader-replace-no-rays $S/engines/fast/; py -I launcher/setup/shader-id.py engine $S/engines/fast
  cp LICENSE $S/licences/engine/LICENSE.txt; cp NOTICE CREDITS.md engine/POTATO-CHANGES.md $S/licences/engine/; cp licences/* $S/licences/parts/
  git archive -o $S/source.zip HEAD; csc $S/Uninstall.exe; (cd $S && powershell -NoProfile -Command "Compress-Archive -Path * -DestinationPath ../files.zip -Force"); csc out/Potato-Setup.exe -res:out/files.zip,files.zip; rm out/files.zip; ls -la out/Potato-Setup.exe
 }

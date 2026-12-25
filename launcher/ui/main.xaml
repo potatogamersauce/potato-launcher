@@ -26,6 +26,9 @@
 
    <ScrollViewer x:Name="PagePlay" VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,10,0">
      <Border x:Name="Warn" Background="{StaticResource BeetDark}" CornerRadius="12" Padding="18,13" Margin="0,0,0,12" Visibility="Collapsed"><DockPanel><Button x:Name="WarnClose" DockPanel.Dock="Right" Style="{StaticResource Link}" Foreground="{StaticResource Text}" Content="Dismiss" VerticalAlignment="Center" Margin="16,0,0,0"/><TextBlock x:Name="WarnText"/></DockPanel></Border>
+     <Border x:Name="Update" Background="{StaticResource Line}" CornerRadius="12" Padding="18,12" Margin="0,0,0,12" Visibility="Collapsed"><DockPanel>
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0"><Button x:Name="UpdateNow" Style="{StaticResource Primary}" Content="Update now"/><Button x:Name="UpdateNews" Content="What's new" Margin="8,0,0,0"/><Button x:Name="UpdateLater" Style="{StaticResource Link}" Content="Later" VerticalAlignment="Center" Margin="14,0,2,0"/></StackPanel>
+       <TextBlock x:Name="UpdateText" TextWrapping="Wrap" VerticalAlignment="Center"/></DockPanel></Border>
      <Border x:Name="Hero" Height="304" CornerRadius="18"><Border CornerRadius="18">
        <Border.Background><LinearGradientBrush StartPoint="0,0.35" EndPoint="1,0"><GradientStop Color="#F015100C" Offset="0"/><GradientStop Color="#B015100C" Offset="0.32"/><GradientStop Color="#0015100C" Offset="0.62"/></LinearGradientBrush></Border.Background>
        <DockPanel Margin="32,24,28,28">

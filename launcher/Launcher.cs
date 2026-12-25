@@ -120,7 +120,7 @@ class Launcher
         };
         foreach (var n in pages) { string p = n; F<RadioButton>("Nav" + n).Checked += delegate { Show(p); }; }
         toast.Tick += delegate { toast.Stop(); F<Border>("Toast").Visibility = Visibility.Collapsed; }; tick.Tick += delegate { if (++ticks % 5 == 0 || Running && !Game.Live.Loaded) Status(); }; tick.Start();
-        Wire(); ready = true; Status(); Refresh();
+        Wire(); ready = true; Status(); Refresh(); Release.Tidy(); if (Release.From != null || !App.Quiet && Release.Wanted) Win.Loaded += delegate { LookForUpdate(false); };
         if (!App.Quiet && !direct) Win.Loaded += delegate { Win.Dispatcher.BeginInvoke(new Action(() => Try(() => { if (Hardware.Moved()) { FitCard(Hardware.Best()); App.Put("potato", "fitted_card", Hardware.Best().Id); } if (Parts.Missing() != null) GetParts(false); })), DispatcherPriority.Background); };
     }
     public void Toast(string t) { F<TextBlock>("ToastText").Text = t; F<Border>("Toast").Visibility = Visibility.Visible; toast.Stop(); toast.Start(); }
@@ -135,8 +135,38 @@ class Launcher
         if (page == "Play") Refresh(); if (page == "Settings") Settings(); if (page == "Keys") Keys(); if (page == "Mods") Mods(); if (page == "Saves") SavesPage(); if (page == "Shaders") ShadersPage(); if (page == "System") SystemPage(); if (page == "Logs") Logs(); if (page == "Setup") Setup(); if (page == "Advanced") Advanced();
     }
 
+    // ---- new versions
+    Release update; bool updating;
+    /// Looks on Potato's page for a newer version and says so. Without a connection only somebody who asked hears of it.
+    void LookForUpdate(bool asked)
+    {
+        if (updating) return; if (asked) Toast("Looking for a new version.");
+        Task.Run(() => Release.Look()).ContinueWith(t =>
+        {
+            if (updating) return;
+            if (t.IsFaulted) { App.Log("updates: " + t.Exception.GetBaseException().Message); if (asked) Toast("Potato could not reach its page. Check the internet connection and try again."); return; }
+            update = t.Result; if (update == null) { F<Border>("Update").Visibility = Visibility.Collapsed; if (asked) Toast("You have the newest version, " + App.Version + "."); return; }
+            App.Log("updates: " + update.Version + " is out"); F<TextBlock>("UpdateText").Text = "Potato " + update.Version + " is out. You have " + App.Version + "."; F<Border>("Update").Visibility = Visibility.Visible;
+            if (asked) F<RadioButton>("NavPlay").IsChecked = true; else Toast("Potato " + update.Version + " is out. The Play page has it.");
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+    void UpdateNow()
+    {
+        var u = update; if (u == null || updating || !Closed()) return; if (prepare != null || parts != null) { Toast("Wait until Potato is done preparing."); return; }
+        if (u.Setup == null) { Process.Start(u.Page); return; }
+        if (!App.Quiet && !Ask("Update to Potato " + u.Version + " now?\n\nPotato gets " + (u.Size >> 20) + " MB from its page on GitHub, checks the file, closes, and opens again as the new version. Your saves, settings, keys and mods stay. Prepared shaders stay too, unless this version changes how they are made.")) return;
+        updating = true; F<Button>("UpdateNow").IsEnabled = false; F<Button>("Play").IsEnabled = false; F<Button>("UpdateLater").Visibility = Visibility.Collapsed; var told = DateTime.MinValue;
+        Task.Run(() => u.Get(x => { if ((DateTime.Now - told).TotalMilliseconds < 300) return; told = DateTime.Now; Win.Dispatcher.BeginInvoke(new Action(() => { if (updating) F<TextBlock>("UpdateText").Text = "Getting Potato " + u.Version + ", " + (int)(x * 100) + "%"; })); })).ContinueWith(t =>
+        {
+            updating = false; F<Button>("UpdateNow").IsEnabled = true; F<Button>("Play").IsEnabled = true; F<Button>("UpdateLater").Visibility = Visibility.Visible; F<TextBlock>("UpdateText").Text = "Potato " + u.Version + " is out. You have " + App.Version + ".";
+            if (t.IsFaulted) { App.Log("ERROR update: " + t.Exception.GetBaseException()); Warn("The update could not be fetched, and nothing was changed: " + t.Exception.GetBaseException().Message); return; }
+            Try(() => { App.Log("updating to " + u.Version); Release.Install(t.Result); Win.Close(); });
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
     void Wire()
     {
+        F<Button>("UpdateNow").Click += delegate { UpdateNow(); }; F<Button>("UpdateNews").Click += delegate { Try(() => Process.Start(update.Page)); }; F<Button>("UpdateLater").Click += delegate { F<Border>("Update").Visibility = Visibility.Collapsed; };
         F<Button>("WarnClose").Click += delegate { Warn(null); };
         F<RadioButton>("Use" + App.Mode).IsChecked = true; foreach (var x in App.Modes) { string m = x; F<RadioButton>("Use" + m).Checked += delegate { PickMode(m); }; }
         F<Button>("Play").Click += delegate { if (Running) { var w = Game.Window; if (w != IntPtr.Zero) Native.SetForegroundWindow(w); } else Play(); };
@@ -235,7 +265,9 @@ class Launcher
         Warn(problem + " Details are on the Sessions page."); if (!App.Quiet && Ask(problem + "\n\nStart the game again?")) Play(false);
     }
     /// Closes the game the normal way and starts it again when asked.
-    public void End(bool restart) { if (!Running) return; again = restart; App.Log(restart ? "restart asked" : "quit asked"); if (!Game.Close()) Game.Kill(); }
+    public void End(bool restart) { if (!Running) return; again = restart; App.Log(restart ? "restart asked" : "quit asked"); var g = Game; if (!g.Close()) { g.Kill(); return; }
+        // Should the game not go by itself, it is closed for it: Quit has to quit.
+        var late = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) }; late.Tick += delegate { late.Stop(); if (Game == g && Running) { App.Log("still open after 20 s: closed for it"); g.Kill(); } }; late.Start(); }
     public void Force() { if (Running) { App.Log("forced to close"); Game.Kill(); } }
 
     void Status()
@@ -402,6 +434,8 @@ class Launcher
         Pick(p, "Save backups to keep", "One is made every time the game starts.", "potato", "save_backups", new[] { "3", "5", "10", "20" }, new[] { "3", "5", "10", "20" });
         Pick(p, "Keep the frame rate up", "When the game itself falls below this, far and small things, grass and passers-by are thinned until the scene is light again. What is near stays as it is. Automatic uses the number that suits the mode.", "game", "keep_fps", new[] { "auto", "0", "15", "18", "22", "25", "30" }, new[] { "Automatic", "Off", "15 fps", "18 fps", "22 fps", "25 fps", "30 fps" });
         Pick(p, "60 Hz while playing", "Sets the main screen to 60 Hz during the game, which evens out low frame rates on a fast screen. Potato puts it back afterwards.", "game", "screen_60hz", new[] { "0", "1" }, new[] { "Off", "On" });
+        Pick(p, "Look for updates", "When Potato opens it looks on its page on GitHub for a newer version and tells you. It sends nothing about you, and installs nothing by itself.", "potato", "check_updates", new[] { "1", "0" }, new[] { "On", "Off" });
+        p.Children.Add(Line("Version " + App.Version, "Asks Potato's page on GitHub now.", null, "Check now", () => LookForUpdate(true)));
         p.Children.Add(Line("Desktop shortcuts", "Makes two: the launcher, and one that goes straight into the game.", null, "Create", () => Try(() => { Shortcut("Potato", "", "Potato launcher"); Shortcut("Play (Potato)", "--play", "Straight into the game"); Toast("Two shortcuts are on your desktop."); })));
         p.Children.Add(Line("About", "Potato " + App.Version + ", made by Alyong for cards with 4 GB and tested on an RTX 3050 laptop. Other cards get settings that should suit them. The engine is open source under the GPL-3.0 licence. Its authors and terms are in the licences folder, which has to stay with Potato if you share it.", null, "Open licences", () => Open(Path.Combine(App.Root, "licences"))));
     }

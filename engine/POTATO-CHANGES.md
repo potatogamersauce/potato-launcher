@@ -80,3 +80,6 @@ else; the unchanged originals are beside them. Their licences are in `licences/`
   in menus, and steps in sooner.
 - 2026-12-25, release builds, `crates/larp-core/src/policy.rs`: the builder's folder is no longer
   written into the program.
+- 2026-12-25, crash in NVIDIA's driver (0xC0000409 in nvwgf2umx.dll), `background.rs`: the driver's
+  threads that compile shaders again finish their work while the game loads and in menus, and rest
+  while a world is played, so no shader is replaced while a list uses it (`LARP_BACKGROUND_LIMIT=0`: not).

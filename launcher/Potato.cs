@@ -17,10 +17,10 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Potato")]
 [assembly: AssemblyCompany("Alyong")]
-[assembly: AssemblyFileVersion("5.0.0.0")]
+[assembly: AssemblyFileVersion("5.0.1.0")]
 [assembly: AssemblyProduct("Potato")]
 [assembly: AssemblyDescription("Console game launcher tuned for 4 GB graphics cards")]
-[assembly: AssemblyVersion("5.0.0.0")]
+[assembly: AssemblyVersion("5.0.1.0")]
 
 static class Program
 {
@@ -43,6 +43,7 @@ static class Program
                         int eq = a.IndexOf('='), dot = a.IndexOf('.'); if (dot < 7 || eq < dot + 2) throw new FormatException("Potato cannot read this option:\n" + a);
                         App.Config.Set(a.Substring(6, dot - 6), a.Substring(dot + 1, eq - dot - 1), a.Substring(eq + 1)); once = true;
                     }
+                    if (a.StartsWith("--updates=")) Release.From = a.Substring(10);
                     if (a.StartsWith("--mode=")) { App.Config.Set("potato", "mode", a.Substring(7)); once = true; }
                     if (a.StartsWith("--engine=") && Regex.IsMatch(a.Substring(9), "^[a-z0-9-]+$")) { App.Trial = a.Substring(9); once = true; }
                     if (a.StartsWith("--card=")) { Hardware.Pretend(a.Substring(7)); once = true; } // tries the settings of another card: name;maker;GB;ray tracing

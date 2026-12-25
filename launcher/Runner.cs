@@ -100,8 +100,9 @@ class Runner
     }
     public bool Killed;
     public IntPtr Window { get { return Native.MainWindow(ProcessId); } }
-    /// Asks the game to close the normal way, as if its window's close button was pressed.
-    public bool Close() { var w = Window; return w != IntPtr.Zero && Native.PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero); }
+    /// Asks the game to close the normal way, as if its window's close button was pressed. That is WM_SYSCOMMAND with SC_CLOSE:
+    /// a bare WM_CLOSE only takes the window away, and the engine makes a new one and plays on.
+    public bool Close() { var w = Window; return w != IntPtr.Zero && Native.PostMessage(w, 0x112, (IntPtr)0xF060, IntPtr.Zero); }
     public void Kill() { Killed = true; try { Process.GetProcessById(ProcessId).Kill(); } catch { } }
 }
 
@@ -111,11 +112,26 @@ class Shaders
 {
     const string Seen = "drawn-pipelines.txt";
     static string Lists(string mode) { return Path.Combine(App.CacheDir(mode), "pipelines"); }
-    static string Stamp(string mode) { var f = new FileInfo(App.EngineExe(mode)); return f.Exists ? f.Length + " " + f.LastWriteTimeUtc.Ticks + " " + App.Console : ""; }
+    /// What the prepared shaders were made for. shaders.id names everything they follow from, so a new version of Potato that
+    /// changes none of it keeps them. Without that file every new engine file counts as a change.
+    static string Stamp(string mode)
+    {
+        var f = new FileInfo(App.EngineExe(mode)); if (!f.Exists) return ""; string id = Path.Combine(f.DirectoryName, "shaders.id");
+        try { if (File.Exists(id)) return "id " + File.ReadAllText(id).Trim() + " " + App.Console; } catch (IOException) { }
+        return f.Length + " " + f.LastWriteTimeUtc.Ticks + " " + App.Console;
+    }
+    /// Version 5.0 wrote the size and date of its engine. Its shaders are good for every version with the same shaders.id.
+    static bool From50(string had, string now) { return now == "id c60426851b84704745be8ffda9fbfa2d " + App.Console && Regex.IsMatch(had, @"^25934848 \d+ " + Regex.Escape(App.Console) + "$"); }
     static string Marker(string mode, bool all) { return Path.Combine(App.CacheDir(mode), (all ? "prepared-all" : "prepared") + (App.Store(mode) == "performance" ? "-performance" : "") + ".txt"); }
     /// True when this mode's shaders were prepared for the engine files that are there now.
-    public static bool Ready(string mode, bool all = false) { try { return File.ReadAllText(Marker(mode, all)) == Stamp(mode); } catch { return false; } }
-    public static void Mark(string mode, bool all = false) { try { File.WriteAllText(Marker(mode, all), Stamp(mode)); if (all) File.WriteAllText(Marker(mode, false), Stamp(mode)); } catch { } }
+    public static bool Ready(string mode, bool all = false) { try { string had = File.ReadAllText(Marker(mode, all)).Trim(), now = Stamp(mode); return had == now || From50(had, now); } catch { return false; } }
+    public static void Mark(string mode, bool all = false) { try { Put(Marker(mode, all), Stamp(mode)); if (all) Put(Marker(mode, false), Stamp(mode)); } catch { } }
+    /// Written beside the old file first: if the PC stops halfway, the old one is still whole and nothing has to be prepared again.
+    static void Put(string file, string text)
+    {
+        if (File.Exists(file) && File.ReadAllText(file) == text) return; string next = file + ".new"; File.WriteAllText(next, text);
+        if (File.Exists(file)) File.Replace(next, file, null); else File.Move(next, file);
+    }
     public static int Known(string mode) { try { return File.ReadLines(Path.Combine(Lists(mode), Seen)).Count(); } catch { return 0; } }
     public static long Size(string mode) { return Files.Size(Path.Combine(App.CacheDir(mode), "shaders")) + Files.Size(Lists(mode)); }
     public static void Clear(string mode)

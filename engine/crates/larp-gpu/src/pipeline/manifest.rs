@@ -55,12 +55,13 @@ const STALE: &str = "another build's, replaced at the next save";
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 113] = [
+const RUNTIME_ONLY: [&str; 114] = [
     // What a pipeline is made of does not follow from these (added in this modified version): the title's
     // recording threads, when barriers are sent, which host queue runs a list, how pictures are paced.
     "LARP_RESTART_FILE",
     "LARP_RAIN_FIX",
     "LARP_BACKGROUND_LIMIT",
+    "LARP_BACKGROUND_REST_AT",
     "LARP_SUBRENDER_WORKERS",
     "LARP_DEFER_BARRIERS",
     "LARP_ONE_QUEUE",

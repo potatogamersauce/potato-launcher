@@ -81,7 +81,7 @@ class Parts
         string is_; using (var s = File.OpenRead(file)) using (var h = SHA256.Create()) is_ = BitConverter.ToString(h.ComputeHash(s)).Replace("-", "");
         if (is_ != sha) throw new InvalidDataException(name + " is not the expected file, so it was not kept.");
     }
-    void Fetch(string from, string to, string sha, Action<double> at)
+    public void Fetch(string from, string to, string sha, Action<double> at)
     {
         var q = WebRequest.Create(from); q.Timeout = 30000; var w = q as HttpWebRequest; if (w != null) { w.UserAgent = "Potato"; w.ReadWriteTimeout = 30000; }
         using (var r = q.GetResponse()) using (var s = r.GetResponseStream()) using (var f = File.Create(to))

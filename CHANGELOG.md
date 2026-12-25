@@ -1,4 +1,4 @@
-# Potato 5.0
+# Potato 5.0.1
 
 An Xbox Series compatibility launcher and engine for Windows, tuned for graphics cards with 4 GB. Made by Alyong.
 
@@ -7,13 +7,27 @@ It is built for and tested with **one game**, the one whose program is `game_sca
 Unofficial fan project. It contains no game files and does not get you the game. Not made, approved or supported by Microsoft, the
 makers of the game, or the authors of the projects it is based on.
 
+## New in 5.0.1
+
+- **Crash fix:** the game could close by itself with code `0xC0000409` in NVIDIA's driver. The driver was replacing shaders while
+  the game was using them. It now does that work while the game loads and in menus, and rests while you play
+- **Quit and Restart in the launcher work:** before, the game kept running after Quit
+- **Updates:** Potato looks here for a new version when it opens and tells you. It installs only when you say so, and only if the
+  file is the one published here. Turn it off on the Setup page. It sends nothing about you
+- **No more preparing shaders at every update:** prepared shaders stay, unless a version really changes how they are made. A new
+  graphics driver still needs it
+
+**Coming from 5.0?** Close the game and Potato, then run the new `Potato-Setup.exe` and choose the same folder. Your saves, settings,
+keys, mods and prepared shaders stay. With the portable version, unzip over the old folder but keep your own `potato.ini`,
+`controls.ini` and `data` folder. From now on Potato tells you about updates itself.
+
 ## Download
 
 | File | What it is |
 | --- | --- |
 | `Potato-Setup.exe` | Installer. Choose a folder, then your game's folder |
-| `Potato-5.0-portable.zip` | The same without installing: unzip it into an empty folder and start `Potato.exe` |
-| `Potato-5.0-source.zip` | The complete source code of this release |
+| `Potato-5.0.1-portable.zip` | The same without installing: unzip it into an empty folder and start `Potato.exe` |
+| `Potato-5.0.1-source.zip` | The complete source code of this release |
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. Compare the file with `SHA256SUMS.txt` before
 you run it.
@@ -41,7 +55,8 @@ you run it.
   places, and those have not been played again since
 - The other three modes have not been played on the cards they are meant for
 - GTX 10 and older cards have no mesh shaders and will probably not run the game
-- One crash in NVIDIA's driver, seconds after the world appeared, was seen in an earlier version and is not proven gone
+- The crash fix in 5.0.1 removes the cause found in two crash records. In the last test, a drive of 15 minutes that
+  ran by itself, there was no crash. It came only now and then, so that does not prove it is gone for good. If the game still closes by itself, send the crash code Potato shows
 
 ## Licence
 
