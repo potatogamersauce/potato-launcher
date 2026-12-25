@@ -1,4 +1,4 @@
-# Potato 5.0.2
+# Potato 5.0.3
 
 An Xbox Series compatibility launcher and engine for Windows, tuned for graphics cards with 4 GB. Made by Alyong.
 
@@ -7,12 +7,19 @@ It is built for and tested with **one game**, the one whose program is `game_sca
 Unofficial fan project. It contains no game files and does not get you the game. Not made, approved or supported by Microsoft, the
 makers of the game, or the authors of the projects it is based on.
 
+## New in 5.0.3
+
+- **Rollback:** go back to an earlier version when a new one gives you trouble. Your saves are backed up first, and settings, keys
+  and mods stay. Versions from 5.0.1 on can be chosen
+- **Check updates** is now at the bottom left, on every page, next to Rollback
+- The engine is the same as in 5.0.1 and 5.0.2, so your prepared shaders stay
+
+**Coming from 5.0.1 or 5.0.2?** Press "Update now" when Potato offers it.
+
 ## New in 5.0.2
 
 - **Join Discord** and **Buy me a coffee** buttons in the launcher. Both open the Potato Discord server in your browser
 - The engine is the same as in 5.0.1, so your prepared shaders stay
-
-**Coming from 5.0.1?** Press "Update now" when Potato offers it.
 
 ## New in 5.0.1
 
@@ -33,8 +40,8 @@ keys, mods and prepared shaders stay. With the portable version, unzip over the 
 | File | What it is |
 | --- | --- |
 | `Potato-Setup.exe` | Installer. Choose a folder, then your game's folder |
-| `Potato-5.0.2-portable.zip` | The same without installing: unzip it into an empty folder and start `Potato.exe` |
-| `Potato-5.0.2-source.zip` | The complete source code of this release |
+| `Potato-5.0.3-portable.zip` | The same without installing: unzip it into an empty folder and start `Potato.exe` |
+| `Potato-5.0.3-source.zip` | The complete source code of this release |
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. Compare the file with `SHA256SUMS.txt` before
 you run it.

@@ -16,7 +16,7 @@ using System.Web.Script.Serialization;
 static class App
 {
     public const string TitleId = "7952987A";
-    public static string Root, Version = "5.0.2";
+    public static string Root, Version = "5.0.3";
     public static IniFile Config;      // potato.ini
     public static bool Quiet;
 
