@@ -5,7 +5,8 @@
   <Border Background="{StaticResource Rail}"><DockPanel Margin="14,22,14,16">
     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,12"><Image x:Name="Logo" Width="46" Height="46" RenderOptions.BitmapScalingMode="HighQuality"/><StackPanel Margin="11,0,0,0" VerticalAlignment="Center"><TextBlock Text="POTATO" FontFamily="{StaticResource Head}" FontSize="25" LineHeight="26" LineStackingStrategy="BlockLineHeight"/><TextBlock Text="Xbox Series compatibility" Foreground="{StaticResource Muted}" FontSize="12"/></StackPanel></StackPanel>
     <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" CornerRadius="10" Padding="13,10"><StackPanel><TextBlock x:Name="RailCard" FontSize="12.5" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/><TextBlock x:Name="RailState" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0"/></StackPanel></Border>
-    <StackPanel x:Name="Nav">
+    <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,4"><Button x:Name="Discord" HorizontalContentAlignment="Left" Padding="13,7" Margin="0,0,0,6" ToolTip="Opens Discord in your browser"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" FontSize="15" Text="&#xE8F2;" Foreground="{StaticResource Skin}" VerticalAlignment="Center" Margin="0,0,10,0"/><TextBlock Text="Join Discord" FontSize="13" VerticalAlignment="Center"/></StackPanel></Button><Button x:Name="Coffee" HorizontalContentAlignment="Left" Padding="13,7" Margin="0,0,0,6" ToolTip="Support the maker. Opens in your browser"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" FontSize="15" Text="&#xEC32;" Foreground="{StaticResource Skin}" VerticalAlignment="Center" Margin="0,0,10,0"/><TextBlock Text="Buy me a coffee" FontSize="13" VerticalAlignment="Center"/></StackPanel></Button></StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Nav">
       <TextBlock Style="{StaticResource Group}" Text="Game"/>
       <RadioButton x:Name="NavPlay" GroupName="nav" Style="{StaticResource Nav}" Tag="&#xE768;" Content="Play" IsChecked="True"/>
       <RadioButton x:Name="NavSettings" GroupName="nav" Style="{StaticResource Nav}" Tag="&#xE713;" Content="Settings"/>
@@ -19,7 +20,7 @@
       <RadioButton x:Name="NavSystem" GroupName="nav" Style="{StaticResource Nav}" Tag="&#xE9D9;" Content="System check"/>
       <RadioButton x:Name="NavSetup" GroupName="nav" Style="{StaticResource Nav}" Tag="&#xE8B7;" Content="Setup"/>
       <RadioButton x:Name="NavAdvanced" GroupName="nav" Style="{StaticResource Nav}" Tag="&#xE943;" Content="Advanced"/>
-    </StackPanel></DockPanel></Border>
+    </StackPanel></ScrollViewer></DockPanel></Border>
   <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Panel.ZIndex="5" WindowChrome.IsHitTestVisibleInChrome="True">
     <Button x:Name="Min" Style="{StaticResource Chrome}" Content="&#xE921;" ToolTip="Minimize"/><Button x:Name="Max" Style="{StaticResource Chrome}" Content="&#xE922;" ToolTip="Maximize"/><Button x:Name="Close" Style="{StaticResource Chrome}" Content="&#xE8BB;" ToolTip="Close"/></StackPanel>
   <Grid x:Name="Pages" Grid.Column="1" Margin="28,40,18,20">

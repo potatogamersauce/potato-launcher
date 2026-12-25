@@ -164,8 +164,10 @@ class Launcher
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
+    const string Discord = "https://discord.gg/3fr65FMrDd", Coffee = "https://discord.gg/3fr65FMrDd";
     void Wire()
     {
+        F<Button>("Discord").Click += delegate { Try(() => Process.Start(Discord)); }; F<Button>("Coffee").Click += delegate { Try(() => Process.Start(Coffee)); };
         F<Button>("UpdateNow").Click += delegate { UpdateNow(); }; F<Button>("UpdateNews").Click += delegate { Try(() => Process.Start(update.Page)); }; F<Button>("UpdateLater").Click += delegate { F<Border>("Update").Visibility = Visibility.Collapsed; };
         F<Button>("WarnClose").Click += delegate { Warn(null); };
         F<RadioButton>("Use" + App.Mode).IsChecked = true; foreach (var x in App.Modes) { string m = x; F<RadioButton>("Use" + m).Checked += delegate { PickMode(m); }; }
