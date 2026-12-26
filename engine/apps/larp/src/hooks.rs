@@ -3549,6 +3549,9 @@ fn apply_runtime_pongo_clamps(trigger: &str) {
     let bvh_mul: f32 = if extreme { 0.60 } else { 0.75 };
     let want_bvh_110: f32 = 150.0 * bvh_mul;
 
+    // Potato, 2026-12-25: trees keep the title's own distances with `LARP_TIER_A_TUNE` too; with
+    // nearer ones they turned into their flat stand-ins in plain sight. `LARP_TREES_NEAR=1`: nearer.
+    let trees_near = extreme || std::env::var("LARP_TREES_NEAR").as_deref() == Ok("1");
     // SAFETY: verified exact Xbox Series master build `.data` globals (`0x14684984C`,
     // `0x1468BD190`, `0x1468BD14C`, `0x146ADE5B0`, `0x148FE0850`, `0x148527DC8`),
     // all writable and read-only on this single-threaded title settings hook.
@@ -3566,7 +3569,8 @@ fn apply_runtime_pongo_clamps(trigger: &str) {
             let ti_d_ptr = (base + 0x68B_D14C) as *mut f32;
             let ti_s = ti_s_ptr.read_unaligned();
             let ti_d = ti_d_ptr.read_unaligned();
-            if ((ti_s - 1.0).abs() < 0.05 || (ti_s - want_tree_scale).abs() < 0.01)
+            if trees_near
+                && ((ti_s - 1.0).abs() < 0.05 || (ti_s - want_tree_scale).abs() < 0.01)
                 && ((ti_d - 300.0).abs() < 1.0 || (ti_d - want_tree_dist).abs() < 1.0)
             {
                 ti_s_ptr.write_unaligned(want_tree_scale);

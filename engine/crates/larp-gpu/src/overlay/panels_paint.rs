@@ -73,6 +73,7 @@ pub(super) fn small(s: &Small, height: u32) -> Picture {
         cells.push((s.low.map_or_else(|| "–".to_owned(), number), "1% LOW"));
         cells.push((if s.frame_ms > 0.0 { format!("{:.0}", s.frame_ms) } else { "–".to_owned() }, "MS"));
     }
+    cells.push((crate::host::build_name().to_owned(), "POTATO"));
     let big = number(if made { s.screen_fps } else { s.fps });
     // (Widths by a "0" for each figure: the panel does not shake as they change.)
     let still = |text: &str, size: f32, face| pen::width(size, face, &text.replace(|c: char| c.is_ascii_digit(), "0"));
@@ -138,6 +139,8 @@ pub(super) fn full(s: &Full, height: u32) -> Picture {
     let mut y = 34.0;
     c.logo(left * k, (y - 15.0) * k, 30.0 * k);
     c.text((left + 38.0) * k, y * k, 21.0 * k, Face::Head, ink::TEXT, 1.0, "POTATO");
+    let version_at = left + 38.0 + pen::width(21.0 * k, Face::Head, "POTATO") / k + 6.0;
+    c.text(version_at * k, (y + 2.0) * k, 11.5 * k, Face::Body, ink::SOFT, 1.0, crate::host::build_name());
     let chip = if made { format!("{} {}x", s.small.made_by, s.small.each) } else { t("perf.no_generation").to_owned() };
     let chip_w = pen::width(12.5 * k, Face::Strong, &chip) / k + 20.0;
     c.block(((right - chip_w) * k, (y - 11.0) * k, right * k, (y + 11.0) * k), 11.0 * k, Fill::Flat(if made { ink::ACCENT } else { ink::CARD_HI }), 1.0);
@@ -320,7 +323,7 @@ pub(super) fn welcome(made: u64, of: u64, saved: bool, tip: usize, height: u32) 
             c.frame(area, 26.0 * k, (1.5 * k).max(1.0), ink::EDGE, 0.9);
             c.logo(at(44.0), down(36.0), 92.0 * k);
             c.text(at(152.0), down(72.0), 52.0 * k, Face::Head, ink::TEXT, 1.0, "POTATO");
-            c.text(at(154.0), down(110.0), 19.0 * k, Face::Body, ink::TEXT, 0.85, "Grand Theft Auto VI");
+            c.text(at(154.0), down(110.0), 19.0 * k, Face::Body, ink::TEXT, 0.85, &format!("Version {}", crate::host::build_name()));
             c.text_right(at(w - 48.0), down(72.0), 19.0 * k, Face::Body, ink::TEXT, 0.85, "Made by Alyong");
             *still = Some((height, c));
         }

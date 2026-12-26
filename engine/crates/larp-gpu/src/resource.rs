@@ -391,6 +391,8 @@ pub(crate) struct Twin {
     /// must therefore use purely Enhanced Texture barriers instead of legacy
     /// `ResourceBarrier`.
     pub(crate) enhanced: bool,
+    /// When it was last used, for its place in the card's memory.
+    rest: crate::residency::Rest,
     /// Diagnostics: `colour` and `plane` were handed out for an unordered
     /// access view or an unordered access barrier ([`twin_resource`],
     /// [`twin_plane_resource`]) since they were made: what shaders write a
@@ -400,7 +402,41 @@ pub(crate) struct Twin {
     asked: [std::sync::atomic::AtomicBool; 2],
 }
 
+/// The twins alive, for [`rest_twins`].
+static TWINS_ALIVE: std::sync::Mutex<Vec<std::sync::Weak<Twin>>> = std::sync::Mutex::new(Vec::new());
+
+/// Twins long unused go to the lowest residency priority (`crate::residency`).
+pub(crate) fn rest_twins() {
+    let Some(host) = crate::host::host_if_initialized() else { return };
+    let alive: Vec<_> = {
+        let mut all = TWINS_ALIVE.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|t| t.strong_count() > 0);
+        all.iter().filter_map(std::sync::Weak::upgrade).collect()
+    };
+    for twin in alive {
+        twin.rest.rest(|| {
+            for t in twin.textures() {
+                crate::residency::set_resource(&host.device, t, crate::residency::Priority::Low);
+            }
+        });
+    }
+}
+
 impl Twin {
+    /// Its textures: the colour one, and the depth plane's where there is one.
+    fn textures(&self) -> impl Iterator<Item = &windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
+        std::iter::once(&self.colour.texture).chain(self.plane.iter().map(|p| &p.texture))
+    }
+
+    /// Before a use of the twin is recorded: it is on the card from here on.
+    pub(crate) fn used(&self) {
+        self.rest.used(|| {
+            if let Some(host) = crate::host::host_if_initialized() {
+                crate::residency::wake(&host.device, &self.textures().collect::<Vec<_>>());
+            }
+        });
+    }
+
     /// Marks this twin's colour (and optional plane) textures as referenced by
     /// a UAV barrier for diagnostics census reporting.
     pub(crate) fn note_uav(&self) {
@@ -633,7 +669,7 @@ fn twin_texture(
         }
     };
     crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &texture);
-    crate::residency::set_resource(&host.device, &texture, crate::residency::for_twins());
+    crate::residency::set_resource(&host.device, &texture, crate::residency::Priority::Critical);
     crate::host::name(&texture, || {
         format!("depth twin {}x{} f{}", d.width, d.height, d.format)
     });
@@ -686,7 +722,7 @@ fn twin_texture(
         };
         texture.map(|texture| {
             crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &texture);
-            crate::residency::set_resource(&host.device, &texture, crate::residency::for_twins());
+            crate::residency::set_resource(&host.device, &texture, crate::residency::Priority::Critical);
             crate::host::name(&texture, || {
                 format!("depth plane twin {}x{} f{}", d.width, d.height, d.format)
             });
@@ -696,15 +732,18 @@ fn twin_texture(
         None
     };
     TWINS[0].fetch_add(1, Relaxed);
-    Some(std::sync::Arc::new(Twin {
+    let twin = std::sync::Arc::new(Twin {
         colour: std::sync::Arc::new(HostTexture::own(texture, UNORDERED_ACCESS)),
         through,
         through_rows,
         plane,
         enhanced,
+        rest: Default::default(),
         #[cfg(feature = "diagnostics")]
         asked: Default::default(),
-    }))
+    });
+    TWINS_ALIVE.lock().unwrap_or_else(|e| e.into_inner()).push(std::sync::Arc::downgrade(&twin));
+    Some(twin)
 }
 
 /// The typeless format of a format's family (itself if it has none).

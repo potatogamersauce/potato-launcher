@@ -958,7 +958,7 @@ float4 shade(float4 at : SV_Position) : SV_Target {
         unsafe {
             list.ResourceBarrier(&[transition(back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
             list.SetGraphicsRootSignature(&pass.root);
-            list.SetPipelineState(&pipeline);
+            crate::pipeset::set(&list, &pipeline);
             list.SetGraphicsRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
             list.SetGraphicsRootShaderResourceView(1, picture.GetGPUVirtualAddress());
             list.OMSetRenderTargets(1, Some(&rtv), false, None);

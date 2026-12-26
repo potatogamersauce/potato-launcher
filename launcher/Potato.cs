@@ -17,10 +17,10 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Potato")]
 [assembly: AssemblyCompany("Alyong")]
-[assembly: AssemblyFileVersion("5.0.4.0")]
+[assembly: AssemblyFileVersion("5.0.5.0")]
 [assembly: AssemblyProduct("Potato")]
 [assembly: AssemblyDescription("Console game launcher tuned for 4 GB graphics cards")]
-[assembly: AssemblyVersion("5.0.4.0")]
+[assembly: AssemblyVersion("5.0.5.0")]
 
 static class Program
 {
@@ -52,6 +52,10 @@ static class Program
                 App.Upgrade();
                 Catalog.Load(); GameSettings.Load();
                 if (args.Contains("--fit") && once && Hardware.Best() != null) Hardware.Fit(Hardware.Best());
+                var bring = args.FirstOrDefault(a => a.StartsWith("--import=")); if (bring != null) { var left = new System.Collections.Generic.List<string>(); int n = GameSettings.Import(bring.Substring(9), left); App.Log("import: " + n + (left.Count == 0 ? "" : ", left out: " + string.Join(", ", left))); return n > 0 ? 0 : 1; }
+                var give = args.FirstOrDefault(a => a.StartsWith("--export-save=")); if (give != null) { Saves.Export(give.Substring(14)); return 0; }
+                var take = args.FirstOrDefault(a => a.StartsWith("--import-save=")); if (take != null) { try { Saves.Replace(Saves.Open(take.Substring(14))); } finally { Saves.Tidy(); } return 0; }
+                var share = args.FirstOrDefault(a => a.StartsWith("--export=")); if (share != null) { GameSettings.Export(share.Substring(9)); return 0; }
                 if (check) return Check();
                 var prepare = args.FirstOrDefault(a => a == "--prepare" || a.StartsWith("--prepare=")); if (prepare != null) return Prepare(prepare == "--prepare" ? App.Stores : prepare.Substring(10).Split(','));
                 return Run(args, show);

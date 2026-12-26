@@ -25,6 +25,7 @@
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -36,7 +37,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::{
     A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PADS, Packets, PadState, RIGHT,
-    RIGHT_SHOULDER, RIGHT_STICK, Rumbler, Source, UP, VIEW, X, Y, host, lock,
+    RIGHT_SHOULDER, RIGHT_STICK, Rumbler, Source, UP, VIEW, X, Y, host, lock, playstation,
 };
 
 /// The thread's period. XInput is read at each poll (`super::POLL`, 8 ms);
@@ -93,6 +94,18 @@ const HINTS: [(&CStr, &CStr); 3] = [
     // The pads are read whatever window has focus, as XInput reads them;
     // focus is the layer's to judge (the keyboard's).
     (c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", c"1"),
+];
+
+/// Sony's pads are left to our own reader ([`playstation`]), which alone sends
+/// a DualSense the title's trigger effects and light bar: SDL neither opens
+/// them nor lists them (unless `LARP_DUALSENSE=0` turns our reader off).
+const NOT_SONY: [(&CStr, &CStr); 3] = [
+    (c"SDL_JOYSTICK_HIDAPI_PS4", c"0"),
+    (c"SDL_JOYSTICK_HIDAPI_PS5", c"0"),
+    (
+        c"SDL_GAMECONTROLLER_IGNORE_DEVICES",
+        c"0x054c/0x05c4,0x054c/0x09cc,0x054c/0x0ba0,0x054c/0x0ce6,0x054c/0x0df2",
+    ),
 ];
 
 type Gamepad = *mut c_void;
@@ -229,14 +242,39 @@ struct Shared {
 pub(super) struct Sdl {
     shared: Arc<Shared>,
     packets: Packets,
+    /// The PlayStation pads our own reader has, asked for with slot 0.
+    sony: Vec<(u64, PadState)>,
+    /// Which of them is in each slot (`u64::MAX`: none).
+    sony_slots: Arc<[AtomicU64; PADS]>,
+}
+
+/// Which PlayStation pad an empty `slot` gets: the slots SDL left empty take
+/// them in order. Read beside SDL's pads only when asked to (`Mode::Both`):
+/// otherwise a remapper shows the title the same pad already, and ours has
+/// the trigger effects only.
+fn sony_in(slot: usize, taken: [bool; PADS], mode: playstation::Mode) -> Option<usize> {
+    if taken[slot] || mode == playstation::Mode::Off || (mode == playstation::Mode::Auto && taken.contains(&true)) {
+        return None;
+    }
+    Some(taken[..slot].iter().filter(|t| !**t).count())
 }
 
 impl Source for Sdl {
     fn pad(&mut self, slot: usize) -> Option<PadState> {
-        let Some(pad) = lock(&self.shared.pads)[slot] else {
+        if slot == 0 && playstation::mode() != playstation::Mode::Off {
+            playstation::pads_into(&mut self.sony);
+        }
+        let pads = *lock(&self.shared.pads);
+        let Some(pad) = pads[slot] else {
             self.packets.gone(slot);
-            return None;
+            let sony = sony_in(slot, pads.map(|p| p.is_some()), playstation::mode()).and_then(|n| self.sony.get(n));
+            self.sony_slots[slot].store(sony.map_or(u64::MAX, |p| p.0), Ordering::Relaxed);
+            return sony.map(|&(_, state)| {
+                super::observe_host_pad(slot, &state);
+                state
+            });
         };
+        self.sony_slots[slot].store(u64::MAX, Ordering::Relaxed);
         self.packets.read(slot, pad.changes, pad.down, &pad.state);
         Some(pad.state)
     }
@@ -248,7 +286,11 @@ impl Source for Sdl {
     /// Leaves the speeds for the thread, which owns SDL.
     fn rumbler(&self) -> Rumbler {
         let shared = self.shared.clone();
-        Box::new(move |slot, low, high| lock(&shared.rumble)[slot] = Some((low, high)))
+        let sony = self.sony_slots.clone();
+        Box::new(move |slot, low, high| match sony[slot].load(Ordering::Relaxed) {
+            u64::MAX => lock(&shared.rumble)[slot] = Some((low, high)),
+            id => playstation::rumble(id, low, high),
+        })
     }
 }
 
@@ -273,6 +315,8 @@ pub(super) fn start() -> Result<Box<dyn Source>, String> {
             Ok(Box::new(Sdl {
                 shared,
                 packets: Packets::default(),
+                sony: Vec::new(),
+                sony_slots: Arc::new([const { AtomicU64::new(u64::MAX) }; PADS]),
             }))
         }
         Ok(Err(why)) => Err(why),
@@ -292,7 +336,8 @@ fn sdl() -> Result<(Api, String), String> {
     unsafe {
         // SDL_Init refuses a process whose entry point is not SDL's without it.
         (api.set_main_ready)();
-        for (name, value) in HINTS {
+        let ours = if playstation::mode() == playstation::Mode::Off { &[][..] } else { &NOT_SONY[..] };
+        for (name, value) in HINTS.iter().chain(ours) {
             (api.set_hint)(name.as_ptr(), value.as_ptr());
         }
         if !(api.init)(SDL_INIT_GAMEPAD) {
@@ -608,6 +653,20 @@ mod tests {
         assert_eq!(raw.state().buttons, VIEW);
         // XINPUT_GAMEPAD_BACK (0x0020) is reflected in edge-line `down()`.
         assert_eq!(raw.down(), 0x0020);
+    }
+
+    #[test]
+    fn playstation_pads_take_the_slots_sdl_leaves_empty() {
+        use playstation::Mode;
+        let mut taken = [false; PADS];
+        assert_eq!(sony_in(0, taken, Mode::Auto), Some(0));
+        assert_eq!(sony_in(1, taken, Mode::Auto), Some(1));
+        assert_eq!(sony_in(0, taken, Mode::Off), None);
+        // A remapper's pad (or another real one) is there.
+        taken[0] = true;
+        assert_eq!(sony_in(1, taken, Mode::Auto), None, "not the same pad twice");
+        assert_eq!(sony_in(1, taken, Mode::Both), Some(0));
+        assert_eq!(sony_in(0, taken, Mode::Both), None);
     }
 
     #[test]

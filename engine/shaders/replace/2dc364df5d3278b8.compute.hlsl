@@ -591,6 +591,9 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     }
 
     float3 diffFinal = (diffIrr * hfTint) * expCur.y;
+#ifdef POTATO_NO_RAYS
+    diffFinal += potato_indoor(isFoliage, N, aoFinal);
+#endif
     if (packFlag != 0u)
     {
         RWTexture2D<float4> outDiffP = ResourceDescriptorHeap[min(tab1_448.y, NULL_VIEW_SLOT)];

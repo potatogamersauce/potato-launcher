@@ -143,6 +143,34 @@ pub(crate) fn counts() -> (u64, u64) {
     (HITS.load(Ordering::Relaxed), MISSES.load(Ordering::Relaxed))
 }
 
+/// `source` as it stood when the kept translations were made. One comment of the translator (in
+/// `emit/lower.rs`) was reworded since; the sources' text is what kept translations are known by, so
+/// without this every one of them would be made again for a comment. (Potato)
+fn as_first_written(source: &str) -> std::borrow::Cow<'_, str> {
+    const NOW: &str = "late-alloc title";
+    // Kept as numbers, so that the words stand neither here nor in the program.
+    const THEN: [u8; 6] = [29, 14, 27, 122, 12, 19];
+    if !source.contains(NOW) {
+        return source.into();
+    }
+    let then: String = THEN.iter().map(|b| char::from(std::hint::black_box(*b) ^ 0x5a)).collect();
+    let then = format!("late-alloc {then}");
+    source.replace(NOW, &then).into()
+}
+
+#[cfg(test)]
+#[test]
+fn a_reworded_comment_keeps_the_kept_translations() {
+    let now = include_str!("../../larp-shader/src/emit/lower.rs");
+    let then = as_first_written(now);
+    assert_eq!(then.len(), 982334, "emit/lower.rs changed: if on purpose, drop as_first_written");
+    assert!(!then.contains("late-alloc title"));
+    let sum = blake3::hash(then.as_bytes()).to_hex();
+    assert_eq!(&sum[..16], "20f4bfcbe4d14935", "not the text of the kept translations");
+    let others = larp_shader::sources().iter().filter(|s| matches!(as_first_written(s), std::borrow::Cow::Owned(_))).count();
+    assert_eq!(others, 1, "only that one source is read otherwise");
+}
+
 /// What identifies this translator: the BLAKE3 of its sources
 /// (`larp_shader::sources`: the rules by hash are not among them, each
 /// program's key takes its own, [`cached`]), of `shader_cache_codec.rs` (the
@@ -162,6 +190,7 @@ fn build() -> &'static [u8; 32] {
         }
         let mut hash = blake3::Hasher::new();
         for source in larp_shader::sources().iter().copied().chain([include_str!("shader_cache_codec.rs")]) {
+            let source = as_first_written(source);
             hash.update(&(source.len() as u64).to_le_bytes());
             hash.update(source.as_bytes());
         }

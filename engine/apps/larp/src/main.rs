@@ -280,6 +280,7 @@ fn main() -> Result<()> {
             card_budget,
             title_args,
         } => {
+            software_rt();
             // The log's first lines: which larp this is and what it runs on.
             header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, title_args.len()));
             // Local build switches (`upgrades.ini` beside larp.exe): one log line.
@@ -530,4 +531,36 @@ mod view_limit_tests {
             assert_eq!(view_limit_from_env(value), None, "{value:?}");
         }
     }
+}
+
+/// `LARP_SOFTWARE_RT=on` is `LARP_RT_OFF=1`: every ray misses, on any card. `auto` and `off` leave it to
+/// the card (one that cannot trace misses in any case). `1` keeps its older meaning, the title's own
+/// walks, which developers compare with.
+fn software_rt() {
+    let asked = std::env::var("LARP_SOFTWARE_RT").unwrap_or_default();
+    let Some(miss) = rays_miss(&asked) else { return };
+    // SAFETY: the first thing a run does, before any other thread reads the environment.
+    unsafe {
+        std::env::remove_var("LARP_SOFTWARE_RT");
+        if miss {
+            std::env::set_var("LARP_RT_OFF", "1");
+        }
+    }
+}
+
+/// Whether `LARP_SOFTWARE_RT` asks for every ray to miss; none if it is not one of its three words.
+fn rays_miss(asked: &str) -> Option<bool> {
+    match asked.trim().to_ascii_lowercase().as_str() {
+        "on" => Some(true),
+        "auto" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn software_rt_is_one_of_three_words() {
+    assert_eq!(rays_miss("on"), Some(true));
+    assert_eq!((rays_miss("auto"), rays_miss(" Off ")), (Some(false), Some(false)));
+    assert_eq!((rays_miss(""), rays_miss("1")), (None, None));
 }

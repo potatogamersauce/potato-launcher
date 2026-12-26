@@ -120,6 +120,7 @@ const LAYOUT: &[Page_] = &[
                     "chromatic_aberration",
                     "vignette",
                     "lens_flares",
+                    "light_glow",
                 ],
             ),
         ],

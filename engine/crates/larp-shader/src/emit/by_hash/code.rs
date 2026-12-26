@@ -825,5 +825,33 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
     },
     Code { len: 2240, fnv: 0x344d95a200f626b7, every_host: true, from: 0x798, to: 0x79c,
         words: &[0x9304_0D0C] }, // s_mul_i32 s4, s12, s13 (the list stride)
+    // The far detail level of trees and bushes (PS_PropFoliageDeferredTo_GBuffer and its
+    // relatives, ten programs of one shape). While a tree changes between two levels the title
+    // draws both, one thinned by the fade f and one by 1 - f, each over a dither pattern of its
+    // own, so that near the middle a quarter of the crown is in neither and the holes move with
+    // every frame. Here a level stays whole until the other one is: the fade counts double and
+    // stops at one (shaders/replace/prop_foliage_gbuffer.hlsli does the same for the near level).
+    // `1 - t > a * f` becomes `1 > t + a * min(2 * f, 1)`, which fits the same four words: the
+    // second `s_mov_b64 s[0:1], exec` saved what s[0:1] still held.
+    Code { len: 3584, fnv: 0xcaa0a1f4eb82ce1a, every_host: true, from: 0xab0, to: 0xac0, // 7115e46a79c78f98
+        words: &[0xD5038010, 0x00022110, 0x56242111, 0x7C2824F2] },
+    Code { len: 4032, fnv: 0x71628dfd39c12898, every_host: true, from: 0xc7c, to: 0xc8c, // 659fe9cae59dbd88
+        words: &[0xD503800F, 0x00021F0F, 0x56221F10, 0x7C2822F2] },
+    Code { len: 3712, fnv: 0x0636d8ac36727567, every_host: true, from: 0xac0, to: 0xad0, // afbd83c8d3eb99c3
+        words: &[0xD5038011, 0x00022311, 0x56262312, 0x7C2826F2] },
+    Code { len: 4160, fnv: 0x4a1d1c8972dbb69a, every_host: true, from: 0xc88, to: 0xc98, // 3dd324679c102356
+        words: &[0xD5038011, 0x00022311, 0x56262312, 0x7C2826F2] },
+    Code { len: 5184, fnv: 0x9359c944f1312426, every_host: true, from: 0xb20, to: 0xb30, // 15a9fb25edffaa51
+        words: &[0xD5038010, 0x00022110, 0x56242111, 0x7C2824F2] },
+    Code { len: 5632, fnv: 0x07ae138110ca9b52, every_host: true, from: 0xce8, to: 0xcf8, // 9f6cb640bd034080
+        words: &[0xD503800F, 0x00021F0F, 0x56221F10, 0x7C2822F2] },
+    Code { len: 5312, fnv: 0x7c42b5ce23b7b46e, every_host: true, from: 0xb30, to: 0xb40, // 4357362076b955db
+        words: &[0xD5038012, 0x00022512, 0x56282513, 0x7C2828F2] },
+    Code { len: 5760, fnv: 0xaf0a6248fe09f0d3, every_host: true, from: 0xcf4, to: 0xd04, // 85ad487bbb432c90
+        words: &[0xD5038010, 0x00022110, 0x56262111, 0x7C2826F2] },
+    Code { len: 4480, fnv: 0x0114740cfc2b567d, every_host: true, from: 0xdb0, to: 0xdc0, // 59b1ba494f18c894
+        words: &[0xD5038017, 0x00022F17, 0x56302F16, 0x7C2830F2] },
+    Code { len: 4608, fnv: 0xc6c788c4a9e3a691, every_host: true, from: 0xdb8, to: 0xdc8, // b8ca32a6899b87fb
+        words: &[0xD5038018, 0x00023118, 0x56323115, 0x7C2832F2] },
 ]
 }

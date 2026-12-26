@@ -43,7 +43,7 @@ static QUEUE: OnceLock<(ID3D12CommandQueue, ID3D12Fence)> = OnceLock::new();
 static VALUE: AtomicU64 = AtomicU64::new(0);
 
 /// Puts `new` into the table entry at `slot` and gives what stood there.
-fn swap_entry(slot: *const c_void, new: usize) -> Option<usize> {
+pub(crate) fn swap_entry(slot: *const c_void, new: usize) -> Option<usize> {
     let mut old = 0;
     // SAFETY: a live table entry of a system object, made writable for the
     // time of one aligned pointer store.

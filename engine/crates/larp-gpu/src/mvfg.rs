@@ -535,7 +535,7 @@ impl Context {
         unsafe {
             let mut barriers = [uav_barrier_for(&self.keys), uav_barrier_for(&self.levels[0])];
             let mut dispatch = |pass: usize, table: D3D12_GPU_DESCRIPTOR_HANDLE, c: &Constants, size: [u32; 2], next_frame: bool| {
-                list.SetPipelineState(&shared.pipelines[pass]);
+                crate::pipeset::set(&list, &shared.pipelines[pass]);
                 list.SetComputeRoot32BitConstants(0, CONSTANTS, (c as *const Constants).cast(), 0);
                 list.SetComputeRootDescriptorTable(1, table);
                 let (x, y) = groups(size);
@@ -672,7 +672,7 @@ pub(crate) fn interface(
         list.ResourceBarrier(&output_uavs);
         list.SetDescriptorHeaps(&[Some(shared.views.clone())]);
         list.SetComputeRootSignature(&shared.root);
-        list.SetPipelineState(&shared.pipelines[INTERFACE]);
+        crate::pipeset::set(&list, &shared.pipelines[INTERFACE]);
         list.SetComputeRoot32BitConstants(0, CONSTANTS, (&constants as *const Constants).cast(), 0);
         for table in tables {
             list.SetComputeRootDescriptorTable(1, table);

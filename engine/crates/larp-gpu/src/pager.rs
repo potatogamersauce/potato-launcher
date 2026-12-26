@@ -215,6 +215,8 @@ fn auto_stream_budget(asked: u64, process_budget: u64, physical: u64) -> u64 {
     }
     let floor = if physical < crate::cardmem::CARD_4GB_UNDER {
         AUTO_FLOOR_4GB
+    } else if physical >= CARD_8GB_FROM {
+        AUTO_FLOOR_8GB
     } else {
         AUTO_FLOOR
     };
@@ -226,6 +228,12 @@ fn auto_stream_budget(asked: u64, process_budget: u64, physical: u64) -> u64 {
 /// working set on 6 GB GPUs (made safe by DirectSlab + RT/Tile reclamation
 /// saving 500+ MiB) without triggering minute-4→5 pager refusal storms.
 const AUTO_FLOOR: u64 = 2880 << 20;
+/// The same on cards from 8 GB on (they report a little less): with the
+/// 2,880 MiB of a 6 GB card the title showed full-size textures late and
+/// soft, with gigabytes of the card unused (an RTX 3060 Ti's player,
+/// 2026-12-26).
+const AUTO_FLOOR_8GB: u64 = 3456 << 20;
+const CARD_8GB_FROM: u64 = 7 << 30;
 /// The least pool budget [`auto_stream_budget`] lowers the title's to on
 /// `<= 4 GiB` cards (`physical < 5 GiB`, typical WDDM budget ~3.3 GiB):
 /// 2,200 MiB prevents WDDM spill while staying above the ~1.7 GiB refusal-storm
@@ -322,7 +330,7 @@ fn lower_budget() {
     // SAFETY: the title's pool budget, as above.
     unsafe { (t.budget as *mut u64).write_volatile(asked) };
     BUDGET_FROM.store(from, Relaxed);
-    if from == BUDGET_AUTO {
+    if from == BUDGET_AUTO || relief() {
         TITLE_OWN_BUDGET.store(own, Relaxed);
         for (i, c) in categories.iter().enumerate() {
             TITLE_CATEGORIES[i].store(c[0], Relaxed);
@@ -1451,6 +1459,11 @@ static REFUSED_FOR_BUDGET: AtomicU64 = AtomicU64::new(0);
 // times a frame and shed slowly (`crate::cardmem` module comment), one at its
 // use refuses only what is new, as at any budget. Only for the budget set
 // automatically for this card: one the launch asked for stands.
+//
+// The title seldom comes to a refusal: near the budget its fit first lowers
+// the level caps, and textures are soft and late instead. So the budget also
+// rises while the pool is nearly full ([`nearly_full`]) and the card has
+// [`ELASTIC_SPARE`] to spare beside the step.
 
 /// The budget set for this card, and the most the elastic one rises to (the
 /// title's own, within the arena); 0: none set, nothing moves.
@@ -1464,6 +1477,15 @@ static ELASTIC_CALM_FRAMES: AtomicU64 = AtomicU64::new(0);
 static ELASTIC_SHRINK_COOL: AtomicU64 = AtomicU64::new(0);
 const ELASTIC_STEP: u64 = 32 << 20;
 const ELASTIC_CALM: u64 = 1800;
+/// What the card must have free, under its target, to raise the budget for a
+/// pool that is nearly full but refuses nothing.
+const ELASTIC_SPARE: u64 = 512 << 20;
+
+/// Whether the pool's use is close enough to `budget` that the title thins
+/// its textures to stay under it.
+fn nearly_full(used: u64, budget: u64) -> bool {
+    used >= budget / 100 * 94
+}
 /// Rate-limit elastic shrink steps (at most once per 15 frames) so the pool
 /// ceiling does not sawtooth every frame when VRAM hovers near the target.
 const ELASTIC_SHRINK_EVERY: u64 = 15;
@@ -1475,8 +1497,44 @@ fn elastic_next(budget: u64, base: u64, most: u64, used: u64, refused: u64, calm
     if refused > 0 && card + ELASTIC_STEP <= target && budget < most {
         return (budget + ELASTIC_STEP).min(most);
     }
-    if budget > base && refused == 0 && (calm >= ELASTIC_CALM || card > target) {
+    if nearly_full(used, budget) && card + ELASTIC_SPARE <= target && budget < most {
+        return (budget + ELASTIC_STEP).min(most);
+    }
+    // For calm alone it stops where the pool would be nearly full again.
+    let calm = calm >= ELASTIC_CALM && !nearly_full(used, budget.saturating_sub(2 * ELASTIC_STEP));
+    if budget > base && refused == 0 && (calm || card > target) {
         // Never under the pool's use, rounded up to a step.
+        let floor = base.max(used.div_ceil(ELASTIC_STEP) * ELASTIC_STEP);
+        return budget.saturating_sub(ELASTIC_STEP).max(floor).min(budget);
+    }
+    budget
+}
+
+/// How far the budget may rise over the lowered one for a title that is refused, whatever the card has
+/// free (Potato, 2026-12-26). A 4 GB card is always past its target, and a budget asked for at launch
+/// never moved at all: after 17 minutes of play the pool stood at its 3,072 MB, up to 9,234 hand-outs a
+/// minute were refused, and models came late or not at all: no collision, a weapon that would not come
+/// up. What the pool holds is in the PC's memory first; which part of it the card gets stays `crate::cardmem`'s.
+const RELIEF: u64 = 1 << 30;
+
+/// Frames without a refusal after which the relief is taken back: some 30 seconds at 20 a second. More in
+/// the pool is more on the card, which costs frames.
+const RELIEF_CALM: u64 = 600;
+
+/// `LARP_STREAM_RELIEF=0`: a refused title stays refused, as before.
+fn relief() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_STREAM_RELIEF").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+}
+
+/// [`elastic_next`] for a refused title: a step up for a frame with refusals, up to [`RELIEF`] over `base`,
+/// and back down only once they have long stopped and the pool has let the memory go.
+fn relief_next(budget: u64, base: u64, most: u64, used: u64, refused: u64, calm: u64) -> u64 {
+    let top = (base + RELIEF).min(most);
+    if refused > 0 {
+        return if budget < top { (budget + ELASTIC_STEP).min(top) } else { budget };
+    }
+    if budget > base && calm >= RELIEF_CALM && !nearly_full(used, budget.saturating_sub(2 * ELASTIC_STEP)) {
         let floor = base.max(used.div_ceil(ELASTIC_STEP) * ELASTIC_STEP);
         return budget.saturating_sub(ELASTIC_STEP).max(floor).min(budget);
     }
@@ -1510,7 +1568,18 @@ pub(crate) fn elastic_tick(card: u64, target: u64) -> Option<u64> {
         ELASTIC_CALM_FRAMES.fetch_add(1, Relaxed) + 1
     };
     let (used, budget) = title_use();
-    let mut next = elastic_next(budget, base, ELASTIC_MOST.load(Relaxed), used, refused, calm, card, target);
+    let most = ELASTIC_MOST.load(Relaxed);
+    let mut next = if BUDGET_FROM.load(Relaxed) == BUDGET_AUTO {
+        let next = elastic_next(budget, base, most, used, refused, calm, card, target);
+        // Refused with a full card, or refused a moment ago: the relief decides.
+        if relief() && ((refused > 0 && next == budget) || (next < budget && calm < RELIEF_CALM && budget <= base + RELIEF)) {
+            relief_next(budget, base, most, used, refused, calm)
+        } else {
+            next
+        }
+    } else {
+        relief_next(budget, base, most, used, refused, calm)
+    };
     if next < budget {
         let cool = ELASTIC_SHRINK_COOL.fetch_add(1, Relaxed);
         if cool % ELASTIC_SHRINK_EVERY != 0 {
@@ -1522,12 +1591,22 @@ pub(crate) fn elastic_tick(card: u64, target: u64) -> Option<u64> {
     if next == budget {
         return None;
     }
+    if next > budget && refused > 0 {
+        static SAID: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if said.is_none_or(|at| at.elapsed().as_secs() >= 60) {
+            *said = Some(std::time::Instant::now());
+            tracing::info!(from_mb = budget >> 20, to_mb = next >> 20, used_mb = used >> 20, refused, "streamed memory: the title was refused; its budget rises");
+        }
+    }
     let l = Locked::take();
     // SAFETY: the title's pool budget, eight bytes in its image, written
     // under its lock as its pager reads it.
     unsafe { (l.0.budget as *mut u64).write_volatile(next) };
     let own = TITLE_OWN_BUDGET.load(Relaxed);
-    if own > 0 && l.0.categories != 0 {
+    // The categories bound how sharp the textures get: a budget asked for at launch keeps them, and its
+    // relief is for what was refused.
+    if own > 0 && l.0.categories != 0 && BUDGET_FROM.load(Relaxed) == BUDGET_AUTO {
         let orig = std::array::from_fn(|i| TITLE_CATEGORIES[i].load(Relaxed));
         let mut next_cats = orig;
         rescale_large_categories(&mut next_cats, &orig, next, own);
@@ -1794,13 +1873,35 @@ mod tests {
         let raised = 3000 * MB;
         assert_eq!(elastic_next(raised, base, most, 1500 * MB, 0, ELASTIC_CALM, 4000 * MB, target), raised - ELASTIC_STEP);
         // Never under the pool's use (rounded up to a step).
-        assert_eq!(elastic_next(raised, base, most, 2990 * MB, 0, ELASTIC_CALM, 4000 * MB, target), raised);
+        assert_eq!(elastic_next(raised, base, most, 2990 * MB, 0, ELASTIC_CALM, 4500 * MB, target), raised);
+        // Nearly full without a refusal: up while the card has plenty to spare, and never past the title's own.
+        assert_eq!(elastic_next(raised, base, most, 2850 * MB, 0, 10, 4000 * MB, target), raised + ELASTIC_STEP);
+        assert_eq!(elastic_next(raised, base, most, 2850 * MB, 0, 10, 4500 * MB, target), raised);
+        assert_eq!(elastic_next(most, base, most, most, 0, 10, 3000 * MB, target), most);
+        // A budget that has risen so is not lowered into rising again.
+        assert_eq!(elastic_next(raised, base, most, 2800 * MB, 0, ELASTIC_CALM, 4000 * MB, target), raised);
         // The card past its target lowers it without the calm, still not under the use.
         assert_eq!(elastic_next(raised, base, most, 2500 * MB, 0, 1, 5000 * MB, target), raised - ELASTIC_STEP);
         // Not calm yet and the card with room: it stays.
         assert_eq!(elastic_next(raised, base, most, 1500 * MB, 0, 10, 4000 * MB, target), raised);
         // At the lowered budget nothing goes lower.
         assert_eq!(elastic_next(base, base, most, 100 * MB, 0, ELASTIC_CALM, 6000 * MB, target), base);
+    }
+
+    #[test]
+    fn a_refused_title_gets_room_whatever_the_card_has_and_gives_it_back_when_calm() {
+        const MB: u64 = 1 << 20;
+        let (base, most) = (3072 * MB, 3977 * MB);
+        assert_eq!(relief_next(base, base, most, base, 150, 0), base + ELASTIC_STEP);
+        // Never past the title's own, nor more than the relief over the lowered one.
+        assert_eq!(relief_next(most, base, most, most, 150, 0), most);
+        assert_eq!(relief_next(2200 * MB + RELIEF, 2200 * MB, most, 3200 * MB, 9, 0), 2200 * MB + RELIEF);
+        // No refusal: it neither rises nor falls until long calm, and never under the use.
+        assert_eq!(relief_next(base, base, most, base, 0, 10), base);
+        assert_eq!(relief_next(3500 * MB, base, most, 2900 * MB, 0, 10), 3500 * MB);
+        assert_eq!(relief_next(3500 * MB, base, most, 2900 * MB, 0, RELIEF_CALM), 3468 * MB);
+        assert_eq!(relief_next(3500 * MB, base, most, 3400 * MB, 0, RELIEF_CALM), 3500 * MB);
+        assert_eq!(relief_next(base, base, most, 100 * MB, 0, RELIEF_CALM), base);
     }
 
     #[test]
@@ -1811,12 +1912,12 @@ mod tests {
         assert_eq!(auto_stream_budget(2000 * MIB, 16 << 30, 16 << 30), 2000 * MIB);
         // No ask: a third of the smaller of process budget and the adapter's
         // physical memory, gated on the physical size being under 10 GiB.
-        assert_eq!(auto_stream_budget(0, 9 << 30, 9 << 30), ((9 << 30) / 3) & !0xFFFF);
+        assert_eq!(auto_stream_budget(0, 9 << 30, 9 << 30), AUTO_FLOOR_8GB);
         // A third under the floor is raised to it: a 6–8 GB card's process
-        // budget would give <= 2730 MB, raised to AUTO_FLOOR; an asked-for
+        // budget would give <= 2730 MB, raised to its class's floor; an asked-for
         // budget under it still stands.
-        assert_eq!(auto_stream_budget(0, 8 << 30, 8 << 30), AUTO_FLOOR);
-        assert_eq!(auto_stream_budget(0, 6 << 30, 8 << 30), AUTO_FLOOR);
+        assert_eq!(auto_stream_budget(0, 8 << 30, 8 << 30), AUTO_FLOOR_8GB);
+        assert_eq!(auto_stream_budget(0, 6 << 30, 8 << 30), AUTO_FLOOR_8GB);
         assert_eq!(auto_stream_budget(0, 5226 * MIB, 6 << 30), AUTO_FLOOR);
         assert_eq!(auto_stream_budget(0, 3350 * MIB, 4 << 30), AUTO_FLOOR_4GB);
         assert_eq!(auto_stream_budget(1500 * MIB, 5226 * MIB, 6 << 30), 1500 * MIB);

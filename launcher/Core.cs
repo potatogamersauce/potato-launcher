@@ -16,7 +16,7 @@ using System.Web.Script.Serialization;
 static class App
 {
     public const string TitleId = "7952987A";
-    public static string Root, Version = "5.0.4";
+    public static string Root, Version = "5.0.5";
     public static IniFile Config;      // potato.ini
     public static bool Quiet;
 
@@ -28,18 +28,30 @@ static class App
     public static readonly string[] Modes = { "performance", "balanced", "high", "ultra" };
     public static string Mode { get { var m = Get("potato", "mode", "balanced").ToLowerInvariant(); return Modes.Contains(m) ? m : "balanced"; } }
     /// The modes share one store of shaders. Those for light and shadow differ by ray tracing, so there are two sets to prepare.
-    public static readonly string[] Stores = { "balanced", "performance" };
-    public static string Store(string mode) { return mode == "performance" ? mode : "balanced"; }
+    public static string[] Stores { get { return NoRays("performance") ? new[] { "balanced", "performance" } : new[] { "balanced" }; } }
+    public static string Store(string mode) { return NoRays(mode) ? "performance" : "balanced"; }
+    /// auto, on or off: ray tracing left out in the Performance mode. The other modes never look at it.
+    public static string SoftwareRt { get { string v = Get("game", "SoftwareRTMode", "auto").Trim().ToLowerInvariant(); return v == "on" || v == "off" ? v : "auto"; } }
+    /// Whether every ray misses in this mode: only in Performance, on a card that cannot trace rays (whatever is chosen, as it could
+    /// not run otherwise), or when it was switched on. A card that could not be asked counts as one that cannot.
+    public static bool NoRays(string mode) { if (mode != "performance") return false; var c = Hardware.Best(); return SoftwareRt == "on" || c == null || !c.Asked || !c.RayTracing; }
     /// Before version 5 the modes were quality, speed and stable.
     public static void Upgrade()
     {
-        string m = Get("potato", "mode", ""); if (Modes.Contains(m) && Get("potato", "modes", "") == "4") return;
+        // Up to 5.0.4 every potato.ini came with the pad's triggers switched off. Once only: who switches them off later keeps that.
+        if (Get("potato", "pad_features", "") != "1") { if (Get("fast", "LARP_DUALSENSE", "") == "0") Config.Set("fast", "LARP_DUALSENSE", "auto"); Config.Set("potato", "pad_features", "1"); Config.Save(); }
+        string m = Get("potato", "mode", "");
+        // Up to 5.0.4 Performance had no ray tracing on any card. Who plays in it keeps that.
+        if (Config.Get("game", "SoftwareRTMode") == null) { Config.Set("game", "SoftwareRTMode", m == "performance" ? "on" : "auto"); Config.Save(); }
+        if (Modes.Contains(m) && Get("potato", "modes", "") == "4") return;
         Config.Set("potato", "mode", m == "speed" || m == "performance" ? "performance" : Modes.Contains(m) ? m : "balanced"); Config.Set("potato", "modes", "4");
         foreach (var k in new[] { "overlay", "pad_shortcut" }) Config.Set("potato", k, null);
         foreach (var s in new[] { "speed", "stable" }) foreach (var kv in Config.Items(s)) Config.Set(s, kv.Key, null);
         Config.Save();
     }
     public static string GameDir { get { return Full(Get("potato", "game_folder", @"..\Game")); } }
+    /// A folder as the launcher shows it: a part that names the game reads "...", so a picture of the window never does.
+    public static string Shown(string path) { return System.Text.RegularExpressions.Regex.Replace(path ?? "", @"[^\\/]*(grand\s*theft|\bgta)[^\\/]*", "...", System.Text.RegularExpressions.RegexOptions.IgnoreCase); }
     public static string GameExe { get { return Path.Combine(GameDir, "game_scarlett_master.exe"); } }
     public static string DataDir { get { return Full(Get("potato", "data_folder", "data")); } }
     public static string TitleDir { get { return Path.Combine(DataDir, TitleId); } }
@@ -54,7 +66,7 @@ static class App
     public static string EngineExe(string mode) { return Path.Combine(RunDir(mode), Program); }
     /// Extra content of the game, by its number in the store. The game only shows it when it is listed at the start.
     public static readonly KeyValuePair<string, string>[] AddOns = { new KeyValuePair<string, string>("ultimate_edition", "9PN4LLBR8RCH"), new KeyValuePair<string, string>("vice_city_pack", "9PLVSSH8849X") };
-    public static string ShaderDir(string mode) { return Path.Combine(RunDir(mode), mode == "performance" ? "shader-replace-no-rays" : "shader-replace"); }
+    public static string ShaderDir(string mode) { return Path.Combine(RunDir(mode), NoRays(mode) ? "shader-replace-no-rays" : "shader-replace"); }
     public static string KeysFile(string mode) { return Path.Combine(Root, "controls.ini"); }
     public static string Console { get { return Get("game", "console", "series-s") == "series-x" ? "series-x" : "series-s"; } }
     public static string LogsDir { get { return Path.Combine(Root, "logs"); } }
@@ -195,9 +207,41 @@ static class GameSettings
         // A new data folder starts with the settings for this card; settings that exist are never replaced.
         bool fresh = false; if (!File.Exists(FilePath) && File.Exists(DefaultPath)) { Directory.CreateDirectory(App.TitleDir); File.Copy(DefaultPath, FilePath); fresh = true; }
         if (!File.Exists(MenuPath) && File.Exists(MenuDefaults)) { Directory.CreateDirectory(App.TitleDir); File.Copy(MenuDefaults, MenuPath); }
-        menu = IniFile.Load(MenuPath, false); menuDefaults = IniFile.Load(MenuDefaults, false);
+        ClearFog(); MorePeople(); menu = IniFile.Load(MenuPath, false); menuDefaults = IniFile.Load(MenuDefaults, false);
         file = IniFile.Load(FilePath, false); defaults = IniFile.Load(DefaultPath, false); var c = Hardware.Best(); if (c == null) return;
         Change(defaults, Hardware.Changes(c, App.Mode)); if (fresh) { Change(file, Hardware.Changes(c, App.Mode)); file.Save(); }
+    }
+    /// Up to 5.0.4 Potato set the quality of fog and light beams itself, which made the beams of coloured lamps blurred and speckled.
+    /// Once, the value it had put in is taken out, so the game uses its own; any other is the player's choice and stays.
+    static void ClearFog()
+    {
+        if (App.Quiet || App.Get("potato", "fog_own", "") == "1") return;
+        Action<string, string> clear = (f, mode) =>
+        {
+            if (!File.Exists(f)) return; var i = IniFile.Load(f, false); string v = i.Get(null, "volumetrics_quality");
+            if (v == "low" || v == "medium" && (mode == "high" || mode == "ultra") || v == "high" && mode == "ultra") { i.Set(sections[1], "volumetrics_quality", null, true); i.Save(); }
+        };
+        clear(FilePath, App.Mode); foreach (var m in App.Modes) clear(ModeFile(m), m);
+        App.Put("potato", "fog_own", "1");
+    }
+    /// Until 5.0.4 the launcher had put in 40 % people and cars (50 to 75 % in Quality and Ultra Quality), which left streets empty.
+    /// Once, that value becomes the new one of the mode; any other is the player's choice and stays.
+    static void MorePeople()
+    {
+        if (App.Quiet || App.Get("potato", "people_own", "") == "1") return;
+        Action<string, string> more = (f, mode) =>
+        {
+            if (!File.Exists(f)) return; var i = IniFile.Load(f, false); bool changed = false;
+            string now = mode == "performance" ? "50%" : mode == "high" ? "75%" : mode == "ultra" ? "85%" : "65%";
+            foreach (var k in new[] { "crowd_density", "traffic_density" })
+            {
+                string v = i.Get(null, k);
+                if (v == "40%" || mode == "high" && v == "50%" || mode == "ultra" && (v == "50%" || v == "65%" || v == "75%")) { i.Set(sections[1], k, now, true); changed = true; }
+            }
+            if (changed) i.Save();
+        };
+        more(FilePath, App.Mode); foreach (var m in App.Modes) more(ModeFile(m), m);
+        App.Put("potato", "people_own", "1");
     }
     static string From(IniFile f, Setting s) { return f.Get(null, s.A.k); }
     public static string Get(Setting s)
@@ -205,6 +249,7 @@ static class GameSettings
         string p; if (pending.TryGetValue(s, out p)) return p;
         if (s.Store == "menu") return menu.Get(null, s.A.k);
         if (s.Store == "env") return App.Config.Get("fast", s.A.e);
+        if (s.Store == "game") return App.Config.Get("game", s.A.e);
         return From(file, s);
     }
     /// How many pictures are shown for each one the game draws.
@@ -223,6 +268,7 @@ static class GameSettings
     {
         if (s.Store == "menu") { menu.Set("", s.A.k, v); return; }
         if (s.Store == "env") { App.Config.Set("fast", s.A.e, v); return; }
+        if (s.Store == "game") { App.Config.Set("game", s.A.e, v); return; }
         file.Set(sections[s.A.s], s.A.k, v, true);
     }
     static void Save(Setting s) { if (s.Store == "menu") menu.Save(); else if (s.Store != null) App.Config.Save(); else file.Save(); }
@@ -264,13 +310,65 @@ static class GameSettings
     {
         foreach (var s in Catalog.All.Where(s => s.Store == null && d.ContainsKey(s.A.k))) f.Set(sections[s.A.s], s.A.k, d[s.A.k], true);
     }
-    public static int Import(string path)
+    // ---- settings as one file to share ---------------------------------------------
+    // The same form as the in-game menu's own export, so one file works in both: every setting is named, and one that is
+    // left to the game says "default". An import can then put back what an earlier file had changed.
+    const string Head = "larp-settings";
+    static IEnumerable<Setting> Shared { get { return Catalog.All.Where(s => s.Store == null); } }
+    public static void Export(string path)
     {
-        var from = IniFile.Load(path, false); int n = 0;
-        var known = Catalog.All.Where(s => s.Store == null).ToList(); Keep();
-        foreach (var s in known) { var v = From(from, s); if (v != null) { Write(s, v); n++; } }
-        if (n > 0) file.Save();
-        return n;
+        var f = IniFile.Load(FilePath, false); var t = new StringBuilder();
+        t.Append("; Potato settings for " + App.Name(App.Mode) + "\n; To use: Potato > Settings > Import settings, or in the game F10 > Import settings.\n\n");
+        t.Append("[" + Head + "]\nformat = " + Head + "\nversion = 1\nmode = " + App.Mode + "\nmade_with = Potato " + App.Version + "\n\n[settings]\n");
+        foreach (var s in Shared) t.Append(s.A.k + " = " + (From(f, s) ?? "default") + "\n");
+        // Window, controller, panels and start options. Only what was chosen is named. The in-game menu reads [menu] and passes over [potato].
+        foreach (var part in new[] { "menu", "potato" }) { t.Append("\n[" + part + "]\n"); foreach (var s in Catalog.All.Where(s => s.Store != null && Part(s.Store) == part)) { string v = Get(s); if (v != null) t.Append(s.A.k + " = " + v + "\n"); } }
+        File.WriteAllText(path, t.ToString(), new UTF8Encoding(false));
+    }
+    static string Part(string store) { return store == "menu" ? "menu" : "potato"; }
+    /// Whether a file also has the window, controller, panel and start options of the PC it comes from.
+    public static bool HasMore(string path) { if (new FileInfo(path).Length > 1 << 20) return false; var f = IniFile.Load(path, false); return Catalog.All.Any(s => s.Store != null && f.Get(Part(s.Store), s.A.k) != null); }
+    /// The mode a file was made for. Null when it does not say.
+    public static string ModeOf(string path) { var m = IniFile.Load(path, false).Get(Head, "mode"); return m == null ? null : App.Modes.FirstOrDefault(x => x == m.ToLowerInvariant()); }
+    static bool Takes(Setting s, string v) { return s.Choices.Contains(v, StringComparer.OrdinalIgnoreCase) || s.A.k == "resolution" && Regex.IsMatch(v, @"^\d{3,5}x\d{3,5}$"); }
+    /// What cannot work on this card is changed to what does. The rest of the file is taken as it is.
+    static string Fitting(Card c, string k, string v)
+    {
+        if (c == null) return v;
+        if (k == "upscaler" && v == "dlss" && !c.Rtx) return c.Intel ? "xess" : "fsr";
+        if (k == "frame_generator" && v == "dlss" && !c.Rtx) return "xess";
+        if (k == "ray_reconstruction" && v == "on" && !c.Rtx) return "off";
+        if (k == "reflex" && v != "off" && !c.Nvidia) return "off";
+        return v;
+    }
+    /// Takes over a settings file, from here or from the in-game menu. What it does not mention goes back to the settings for this
+    /// card, so nothing of the old ones is mixed in. Returns how many it set; `left` names those with a value the game does not take.
+    public static int Import(string path, List<string> left, bool more = true)
+    {
+        if (new FileInfo(path).Length > 1 << 20) return 0;
+        var from = IniFile.Load(path, false); var given = Shared.Where(s => From(from, s) != null).ToList(); if (given.Count == 0) return 0;
+        Keep(); var old = IniFile.Load(FilePath, false); file = Made(null); file.Path = FilePath; var c = Hardware.Best(); int n = 0;
+        foreach (var kv in old.Items(null).Where(kv => Free(kv.Key))) { var s = Find(kv.Key); if (s != null) Write(s, kv.Value); }
+        foreach (var s in given)
+        {
+            string v = From(from, s).ToLowerInvariant();
+            if (v == "default") Write(s, null); else if (Takes(s, v)) Write(s, Fitting(c, s.A.k, s.Choices.FirstOrDefault(x => x.Equals(v, StringComparison.OrdinalIgnoreCase)) ?? v)); else { left.Add(s.Label); continue; }
+            n++;
+        }
+        if (more)
+        {
+            // A file from the launcher names everything that was chosen, so what is not in it goes back to the default. One from the game may name less.
+            bool whole = (from.Get(Head, "made_with") ?? "").StartsWith("Potato") && HasMore(path);
+            foreach (var s in Catalog.All.Where(s => s.Store != null))
+            {
+                string v = from.Get(Part(s.Store), s.A.k);
+                if (v == null) { if (whole) Write(s, null); continue; }
+                var c1 = s.Choices.FirstOrDefault(x => x.Equals(v, StringComparison.OrdinalIgnoreCase)); if (c1 == null) { left.Add(s.Label); continue; }
+                Write(s, c1); n++;
+            }
+            menu.Save(); App.Config.Save();
+        }
+        file.Save(); App.Log("settings loaded: " + n + ", left out: " + left.Count); return n;
     }
 }
 
@@ -329,6 +427,52 @@ static class Saves
         if (Directory.Exists(old)) Directory.Delete(old, true);
         App.Log("saves replaced from " + from);
     }
+    /// The folder of saves in what someone chose: it holds a folder named by 16 hex digits. Null when there is none.
+    public static string Root(string from)
+    {
+        if (!Directory.Exists(from)) return null; Func<string, bool> holds = d => Directory.GetDirectories(d).Any(x => Regex.IsMatch(Path.GetFileName(x), "^[0-9A-Fa-f]{16}$") && Any(x));
+        foreach (var d in new[] { Path.Combine(from, App.TitleId, "saves"), Path.Combine(from, "saves"), from }) if (Directory.Exists(d) && holds(d)) return d;
+        // A folder deeper down, as in a zip that holds the whole launcher folder: the first four levels are looked through.
+        var level = new List<string> { from };
+        for (int i = 0; i < 4; i++) { level = level.SelectMany(d => { try { return Directory.GetDirectories(d); } catch { return new string[0]; } }).Take(2000).ToList(); var found = level.FirstOrDefault(d => { try { return holds(d); } catch { return false; } }); if (found != null) return found; }
+        return null;
+    }
+    /// Writes the current saves into one zip file. It holds the saves only, nothing about this PC.
+    public static void Export(string file)
+    {
+        if (!Any(App.SavesDir)) throw new InvalidOperationException("There are no saves yet.");
+        string part = file + ".part", copy = Path.Combine(Home, "export.part"); if (File.Exists(part)) File.Delete(part); if (Directory.Exists(copy)) Directory.Delete(copy, true);
+        try
+        {
+            // Zipped from a copy, so that a game that saves meanwhile is not held up.
+            Files.CopyTree(App.SavesDir, Path.Combine(copy, "saves"));
+            System.IO.Compression.ZipFile.CreateFromDirectory(copy, part, System.IO.Compression.CompressionLevel.Optimal, false);
+            if (File.Exists(file)) File.Delete(file); File.Move(part, file); App.Log("saves exported");
+        }
+        finally { if (Directory.Exists(copy)) Directory.Delete(copy, true); if (File.Exists(part)) File.Delete(part); }
+    }
+    static string Opened { get { return Path.Combine(Home, "import.part"); } }
+    /// Unpacks a zip of saves beside the backups and gives the folder of saves in it. Call Tidy when done.
+    public static string Open(string file)
+    {
+        Tidy(); string to = Path.GetFullPath(Opened) + Path.DirectorySeparatorChar; long all = 0;
+        using (var zip = System.IO.Compression.ZipFile.OpenRead(file))
+        {
+            if (zip.Entries.Count > 20000) throw new InvalidOperationException("This zip holds too many files to be a save.");
+            foreach (var e in zip.Entries)
+            {
+                string at = Path.GetFullPath(Path.Combine(to, e.FullName)); if (!at.StartsWith(to, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("This zip is not a save: it names files outside its own folder.");
+                if (e.FullName.EndsWith("/") || e.FullName.EndsWith("\\")) continue;
+                if ((all += e.Length) > 2L << 30) throw new InvalidOperationException("This zip is too big to be a save.");
+                Directory.CreateDirectory(Path.GetDirectoryName(at)); System.IO.Compression.ZipFileExtensions.ExtractToFile(e, at);
+            }
+        }
+        // A zip keeps the times of files, not of folders, and the time of a save is its folder's.
+        foreach (var d in Directory.GetDirectories(to, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length)) { var times = Directory.GetFileSystemEntries(d).Select(File.GetLastWriteTime).ToList(); if (times.Count > 0) Directory.SetLastWriteTime(d, times.Max()); }
+        string root = Root(to); if (root == null) { Tidy(); throw new InvalidOperationException("There are no saves of this game in that file."); }
+        return root;
+    }
+    public static void Tidy() { if (Directory.Exists(Opened)) Directory.Delete(Opened, true); }
     public static int Keep { get { int n; return int.TryParse(App.Get("potato", "save_backups", "5"), out n) ? n : 5; } }
     /// The newest version folder (v1234) of the story save.
     public static DateTime? LastSave(string saves)

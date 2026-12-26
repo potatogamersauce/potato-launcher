@@ -20,6 +20,8 @@
 
 mod submitzones;
 mod submitahead;
+#[cfg(windows)]
+mod driverheap;
 mod background;
 mod drivercache;
 pub(crate) mod packfile;
@@ -47,6 +49,7 @@ pub mod heapfeed;
 #[cfg(feature = "diagnostics")]
 mod passes;
 pub mod pager;
+pub(crate) mod pipeset;
 pub mod pieces;
 /// Streamed mip levels on the card, under handles (in the title's memory's place).
 pub mod mips;
@@ -126,6 +129,8 @@ pub mod rootsize;
 pub mod rr;
 mod rt;
 mod sampler;
+mod lag;
+mod settle;
 pub mod shader_cache;
 pub(crate) mod shader_cache_codec;
 pub mod shader_replace;
@@ -161,6 +166,7 @@ pub mod wcdemand;
 #[cfg(feature = "diagnostics")]
 mod writers;
 
+pub use host::build_name;
 pub use host::{
     WindowMessageHandler, alt_enter, dispatch_presenter_message, on_alt_enter, on_background_thread,
     on_every_report, on_failure, on_frame_thread, on_presenter_message, on_report, set_borderless,

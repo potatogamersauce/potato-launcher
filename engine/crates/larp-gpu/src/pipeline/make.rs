@@ -47,7 +47,8 @@ enum MadeState<T> {
     Unbuilt,
     /// Built and resident in memory.
     Resident(Arc<T>),
-    /// Permanently refused, left out, or failed translation (never retried).
+    /// Left out, failed translation, or refused by the driver. Only the last
+    /// is asked for again ([`Again`]).
     Refused,
 }
 
@@ -64,6 +65,48 @@ struct PsoSlot<T> {
     evicted: AtomicBool,
     /// Guards against duplicate insertion into [`RESIDENT_GRAPHICS`].
     in_resident_list: AtomicBool,
+}
+
+/// When a pipeline the driver refused is asked for again. A refusal can be the
+/// moment's (memory full, a driver busy resetting) and used to stand for the
+/// whole session: without the sun's shadow program everything near the
+/// player stays in a shadow that follows them.
+struct Again {
+    /// How often the driver refused it.
+    refusals: AtomicU32,
+    /// The frame from which it is asked for again; `u64::MAX`: it is not.
+    from: AtomicU64,
+    /// Being made again: no draw waits for it.
+    under_way: AtomicBool,
+}
+
+/// Refusals after which a pipeline is given up.
+const REFUSALS_MAX: u32 = 12;
+
+/// Frames until the next attempt after `refusals` of them: 60, then twice as
+/// many each time, at most 3,600.
+fn frames_until_again(refusals: u32) -> Option<u64> {
+    (1..REFUSALS_MAX).contains(&refusals).then(|| (60 << (refusals - 1).min(6)).min(3600))
+}
+
+impl Again {
+    const fn new() -> Self {
+        Self { refusals: AtomicU32::new(0), from: AtomicU64::new(u64::MAX), under_way: AtomicBool::new(false) }
+    }
+
+    /// The driver refused it at `frame`; the number of refusals so far.
+    fn refused(&self, frame: u64) -> u32 {
+        let refusals = self.refusals.fetch_add(1, Ordering::Relaxed) + 1;
+        let from = frames_until_again(refusals).map_or(u64::MAX, |n| frame.saturating_add(n));
+        self.from.store(from, Ordering::Release);
+        refusals
+    }
+
+    /// Whether it is due at `frame`; true for one asker only.
+    fn take_due(&self, frame: u64) -> bool {
+        let from = self.from.load(Ordering::Acquire);
+        from <= frame && self.from.compare_exchange(from, u64::MAX, Ordering::AcqRel, Ordering::Relaxed).is_ok()
+    }
 }
 
 impl<T> PsoSlot<T> {
@@ -122,6 +165,14 @@ impl<T> PsoSlot<T> {
                 *guard = MadeState::Refused;
                 (false, false)
             }
+        }
+    }
+
+    /// Forgets a refusal, so that it is made again.
+    fn forget_refusal(&self) {
+        let mut guard = self.state.write().unwrap_or_else(|e| e.into_inner());
+        if matches!(*guard, MadeState::Refused) {
+            *guard = MadeState::Unbuilt;
         }
     }
 
@@ -189,6 +240,8 @@ pub(crate) struct Pending {
     /// priority a thread that waits for it raises ([`boost_maker`]).
     maker: AtomicU32,
     made: PsoSlot<HostPipeline>,
+    /// When it is asked for again after the driver refused it.
+    again: Again,
     /// What identifies it across runs (shader containers and state).
     key: String,
     /// The frame a draw or dispatch first asked for it in ([`first_ask`]).
@@ -239,6 +292,7 @@ impl Pending {
             queue_state: AtomicU8::new(NOT_QUEUED),
             maker: AtomicU32::new(0),
             made: PsoSlot::new(),
+            again: Again::new(),
             key,
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
@@ -260,6 +314,7 @@ impl Pending {
             queue_state: AtomicU8::new(NOT_QUEUED),
             maker: AtomicU32::new(0),
             made: PsoSlot::new(),
+            again: Again::new(),
             key: quad_key(&base.key),
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
@@ -340,7 +395,7 @@ impl Pending {
         // commit guard as the drawn ones and the quad mask variants.
         let world = !compute
             && kept_under_commit_guard(self.world.load(Ordering::Relaxed), DRAWN_COMMIT_LOW.load(Ordering::Relaxed));
-        let keep_resident = compute || keep_quad || keep_graphics_pipelines() || keep_drawn || world;
+        let keep_resident = compute || keep_quad || keep_graphics_pipelines() || keep_drawn || world || self.lights();
         let warming = self.needs_blob_only(keep_resident);
         // Combine the pipeline's structural key with each shader's scoped
         // `rules_for` digest so edits to scoped subsystems (e.g., RayQuery)
@@ -408,6 +463,7 @@ impl Pending {
             done.notify_all();
             return;
         };
+        let driver_refused = made.is_none() && super::host::take_driver_refused();
         if made.is_none() || !self.release_if_unasked(keep_resident) {
             if world && made.is_some() {
                 WORLD_LOAD_KEPT.fetch_add(1, Ordering::Relaxed);
@@ -427,6 +483,13 @@ impl Pending {
                 crate::host::started(),
                 blob_backed,
             );
+            if driver_refused {
+                let refusals = self.again.refused(crate::frame::current());
+                tracing::warn!(refusals, again = refusals < REFUSALS_MAX, shaders = ?self.shaders, "pipeline: the driver refused it");
+            } else if installed_resident && self.again.refusals.load(Ordering::Relaxed) > 0 {
+                tracing::info!(shaders = ?self.shaders, "pipeline: made after the driver had refused it");
+            }
+            self.again.under_way.store(false, Ordering::Release);
             if installed_resident {
                 if was_rehydrated {
                     REHYDRATED_GRAPHICS.fetch_add(1, Ordering::Relaxed);
@@ -497,7 +560,18 @@ impl Pending {
     /// decoration bake draws its characters' skin once, while it loads.
     fn lasting(&self) -> bool {
         self.computes()
+            || self.lights()
             || self.shaders.iter().any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
+    }
+
+    /// Whether it draws the title's lighting for one class of surface
+    /// ([`TILED_LIGHTING_VS`]). Left out, every tile of the screen with that
+    /// surface stays black: players met black squares over faces and walls in
+    /// cutscenes, where many surfaces show for the first time (Potato,
+    /// 2026-12-25). So all of these, 260 of the title's 89,119, are made
+    /// ahead ([`queue`]), kept, and waited for in full ([`Pending::lasting`]).
+    pub(super) fn lights(&self) -> bool {
+        self.shaders.iter().any(|s| s.stage == "vertex" && TILED_LIGHTING_VS.contains(&s.hash.as_str()))
     }
 
     /// Its shaders with the title's names for them, from their containers
@@ -1016,6 +1090,9 @@ pub(crate) fn sweep_lru(frame: u64) {
         }
         let mut cands: Vec<(u64, Arc<Pending>)> = list
             .iter()
+            // (Those made ahead and never drawn with take none of the card's memory, and their first
+            // draw is to find them ready.)
+            .filter(|p| p.asked.load(Ordering::Relaxed) != u64::MAX)
             .filter_map(|p| {
                 p.made
                     .is_eviction_candidate(frame, completed_fence, policy.cold_frame_threshold)
@@ -1136,7 +1213,18 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<Arc<HostPipeline>> {
     if let Some(hp) = p.made.get_resident() {
         return Some(hp);
     }
-    if !p.made.is_resolved() {
+    if p.again.take_due(frame) {
+        // Made again by a worker while the picture goes on without it.
+        p.again.under_way.store(true, Ordering::Release);
+        {
+            let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+            p.made.forget_refusal();
+            p.queue_state.store(NOT_QUEUED, Ordering::Relaxed);
+        }
+        start(p, REQUESTED);
+        return p.made.get_resident();
+    }
+    if !p.made.is_resolved() && !p.again.under_way.load(Ordering::Acquire) {
         start(p, REQUESTED);
         match budgeted_wait(
             p.lasting(),
@@ -1851,12 +1939,33 @@ fn queue(p: &Arc<Pending>) {
     }
     // One no draw ever asked for waits for its first draw (`LARP_ONLY_DRAWN`).
     if !p.computes() && p.base.is_none() && !p.world.load(Ordering::Relaxed) && !worth_making(&p.key) {
-        return;
+        if !p.lights() {
+            return;
+        }
+        LIGHTS_ADDED.fetch_add(1, Ordering::Relaxed);
     }
     if super::skipped_shader(&p.shaders).is_none() && !p.shaders.is_empty() {
         start(p, QUEUED);
     }
 }
+
+/// The vertex programs of the title's tiled lighting. The first four stand for one set of the
+/// lighting each, 60 pipelines, and which set draws follows from the player's settings (ray traced
+/// shadows on or off, and more): a list of what one player drew with lacks the others' sets.
+const TILED_LIGHTING_VS: [&str; 9] = [
+    "1d7b30217b395cd8",
+    "23f70fe3863757dc",
+    "25ebc92075b62822",
+    "72c739b61097456d",
+    "1d2c970773ce2183", // VS_TiledLighting_44ece319
+    "4bb53f5b21e1c578", // VS_TiledLighting_FullScreen
+    "66d484832187660b", // VS_TiledUpscale_FullScreen
+    "7f99b1cc7ccb0f1b", // VS_TiledHairBlur_cf680297
+    "5503f628fa7c8ac4", // VS_TiledHairBlur_9394f6e4
+];
+
+/// Lighting pipelines made ahead though no draw is on record for them.
+static LIGHTS_ADDED: AtomicU64 = AtomicU64::new(0);
 
 /// `LARP_ONLY_DRAWN=1` (Potato, 2026-12-25): of the graphics pipelines only those are made ahead that a
 /// draw asked for in an earlier run, by the list of them (`super::created::drawn`). The title creates some
@@ -2205,6 +2314,7 @@ pub fn wait_until_all_made() {
     PHASES_DONE.store(true, Ordering::Relaxed);
     let _ = PHASES_AT.set(Instant::now());
     crate::drivercache::world_ready();
+    crate::settle::begin();
     tracing::info!(
         queued_at_its_start = waiting,
         ms = began.elapsed().as_millis() as u64,
@@ -2276,6 +2386,8 @@ fn progress() {
             if waiting == 0 {
                 let since = *empty_since.get_or_insert_with(Instant::now);
                 if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
+                    // (Potato: first the driver's own threads come to rest.)
+                    crate::background::before_play();
                     note_hold_ended();
                     HOLD.store(false, Ordering::Relaxed);
                     let (shader_cache_hits, shader_cache_misses) = crate::shader_cache::counts();
@@ -2289,6 +2401,7 @@ fn progress() {
                         resident_graphics = KEPT_FOR_DRAWS.load(Ordering::Relaxed),
                         loaded_with_blob = super::blobs::LOADED.load(Ordering::Relaxed),
                         skipped_with_blob = super::blobs::PASSED_OVER.load(Ordering::Relaxed),
+                        lighting_not_drawn_before = LIGHTS_ADDED.load(Ordering::Relaxed),
                         created_without_blob = super::blobs::MADE.load(Ordering::Relaxed),
                         manifest_skipped = super::manifest::SKIPPED.load(Ordering::Relaxed),
                         translating_s = format_args!("{:.1}", secs(&super::TRANSLATION_NS[0])),
@@ -3264,6 +3377,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pipeline_the_driver_refused_is_asked_for_again_with_growing_pauses() {
+        let again = Again::new();
+        assert!(!again.take_due(1_000_000), "never refused: nothing to ask for");
+        assert_eq!(again.refused(100), 1);
+        assert!(!again.take_due(159));
+        assert!(again.take_due(160));
+        assert!(!again.take_due(160), "one asker only");
+        assert_eq!(again.refused(200), 2);
+        assert!(!again.take_due(319));
+        assert!(again.take_due(320));
+        let pauses: Vec<_> = (1..=REFUSALS_MAX).map(frames_until_again).collect();
+        assert_eq!(pauses[6], Some(3600));
+        assert_eq!(pauses.last(), Some(&None), "given up in the end");
+        // The slot is open again only after a refusal.
+        let slot = PsoSlot::<&str>::new();
+        slot.set_refused();
+        assert!(slot.is_resolved());
+        slot.forget_refusal();
+        assert!(!slot.is_resolved());
+        slot.install(Some("made"), 1, 1, false);
+        slot.forget_refusal();
+        assert_eq!(slot.get_resident().as_deref(), Some(&"made"));
+    }
+
+    #[test]
     fn the_world_load_marks_at_most_its_cap_and_none_when_commit_is_low() {
         assert!(world_load_may_mark(0, false));
         assert!(world_load_may_mark(WORLD_LOAD_MAX - 1, false));
@@ -4034,6 +4172,23 @@ mod tests {
         assert!(Arc::ptr_eq(&second, &unasked));
         assert!(!boost_on_pop(&locks[1], &boosted[1], &second, || panic!("not asked for")));
         assert_eq!(boosted[1].load(Ordering::SeqCst), BOOST_NONE);
+    }
+
+    /// A pipeline of the title's lighting is waited for in play, not left
+    /// out (its tiles would be black); another vertex program's is.
+    #[test]
+    fn a_lighting_pipeline_is_never_left_out() {
+        let b = Some(Duration::from_millis(8));
+        for hash in TILED_LIGHTING_VS {
+            let p = pending("vertex", hash);
+            assert!(p.lights() && p.lasting());
+            for dropped_once in [false, true] {
+                assert_eq!(budgeted_wait(p.lasting(), false, dropped_once, b, false, true), BudgetedWait::DefaultPath);
+            }
+        }
+        let other = pending("vertex", "e574df0a07bd1d2f");
+        assert!(!other.lights() && !other.lasting());
+        assert!(!pending("pixel", TILED_LIGHTING_VS[0]).lights());
     }
 
     /// The warm manifest passes a pipeline over for its blob (`warming`

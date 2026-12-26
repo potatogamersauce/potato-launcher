@@ -254,10 +254,21 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
     })
 }
 
+/// Whether DLSS was asked for by name on a card that cannot generate with it (every RTX 20 and 30, and an RTX 40 or
+/// 50 with an old driver) while FSR can: FSR takes its place, instead of nothing at all.
+fn stands_in() -> bool {
+    ASKED_GENERATOR.load(Relaxed) == 1
+        && !can(Generator::Dlss)
+        && (OFFERED[Generator::Dlss.index()].get().is_some() || GAVE_UP[Generator::Dlss.index()].get().is_some())
+        && can(Generator::Fsr)
+}
+
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
-/// can generate, else FSR where it can.
+/// can generate, else FSR where it can. FSR also stands in for a DLSS that
+/// cannot generate ([`stands_in`]).
 fn chosen() -> Generator {
     match ASKED_GENERATOR.load(Relaxed) {
+        1 if stands_in() => Generator::Fsr,
         1 => Generator::Dlss,
         2 => Generator::Fsr,
         3 => Generator::Mvfg,
@@ -361,6 +372,9 @@ pub fn status() -> String {
             Generator::Ditto => larp_core::i18n::format("status.fg_ditto_active", &[&count, &(count + 1)]),
         }
     };
+    if stands_in() {
+        said.push_str(" DLSS frame generation needs an RTX 40 or newer card and a current driver, so FSR does it here.");
+    }
     if asked > most {
         said.push(' ');
         said.push_str(&larp_core::i18n::format("status.fg_most", &[&(most + 1)]));
@@ -440,6 +454,11 @@ pub fn set_camera_source(source: fn() -> Option<Camera>) {
     let _ = CAMERA_SOURCE.set(source);
 }
 
+/// The title's camera matrix for the frame it is drawing ([`Camera::matrix`]).
+pub(crate) fn camera_now() -> Option<[[f32; 4]; 4]> {
+    CAMERA_SOURCE.get().and_then(|read| read()).map(|camera| camera.matrix)
+}
+
 /// Asks each generator whether it is there, and keeps the answers for
 /// [`offered`]: NGX, once [`crate::dlss::prepare`] made it ready, and AMD's
 /// runtime, once [`crate::ffx::prepare`] loaded it. The lines to print:
@@ -466,6 +485,9 @@ pub fn prepare() -> Vec<String> {
             ),
             Err(why) => format!("frame generation by {name} not there: {why}"),
         });
+    }
+    if stands_in() {
+        lines.push("frame generation by DLSS was chosen; this card or driver has none, so FSR takes its place".to_owned());
     }
     if crate::xefg::on() {
         lines.push("frame generation by XeSS at the start (handled by Intel XeSS swap chain)".to_owned());

@@ -1210,6 +1210,18 @@ fn with_rect_fallback<T>(
     }
 }
 
+thread_local! {
+    /// Whether the last build on this thread ended with the driver's refusal
+    /// (not a shader that does not translate): such a pipeline is asked for
+    /// again later ([`super::make::Pending`]).
+    static DRIVER_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the driver refused the last build on this thread; asking clears it.
+pub(super) fn take_driver_refused() -> bool {
+    DRIVER_REFUSED.replace(false)
+}
+
 /// Logs a pipeline that gets no host pipeline, once per reason.
 fn refuse(reason: &'static str, shaders: &[Arc<Shader>]) -> Option<HostPipeline> {
     static SEEN: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
@@ -1230,6 +1242,7 @@ impl HostPipeline {
     }
 
     fn build(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, quad: bool, fallback: bool) -> Option<HostPipeline> {
+        DRIVER_REFUSED.set(false);
         let _zone = larp_tracy::zone!("host pipeline", "{shaders:?}");
         // For the report when the host device is removed: what this thread
         // has on disk from here on.
@@ -1391,6 +1404,7 @@ impl HostPipeline {
                 return Self::build(shaders, g, quad, true);
             }
             Err(e) => {
+                DRIVER_REFUSED.set(true);
                 tracing::warn!(error = %e, ?shaders, "host root signature: refused");
                 return None;
             }
@@ -1455,6 +1469,7 @@ impl HostPipeline {
                     return Self::build(shaders, g, quad, true);
                 }
                 Err(e) => {
+                    DRIVER_REFUSED.set(true);
                     tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
                     host.log_messages();
                     return None;
@@ -1697,6 +1712,7 @@ impl HostPipeline {
                 return Self::build(shaders, Some(g), quad, true);
             }
             Fallback::Refused(e) => {
+                DRIVER_REFUSED.set(true);
                 tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
                 host.log_messages();
                 return None;

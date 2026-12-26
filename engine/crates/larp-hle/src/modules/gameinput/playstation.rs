@@ -1111,6 +1111,20 @@ pub(super) fn present() -> bool {
     mode() != Mode::Off && hid_paths().iter().any(|path| in_path(&String::from_utf16_lossy(path)).is_some())
 }
 
+/// Whether a PlayStation pad is plugged in or paired, whatever
+/// `LARP_DUALSENSE` says: also one that a remapper (DS4Windows, Steam) shows
+/// the title as an Xbox pad. For the button pictures only.
+pub(super) fn plugged_in() -> bool {
+    #[cfg(windows)]
+    {
+        hid_paths().iter().any(|path| in_path(&String::from_utf16_lossy(path)).is_some())
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// The PlayStation pad a HID device path names by its vendor and product
 /// id: `vid_054c&pid_0ce6` on USB, `vid&0002054c_pid&0ce6` on Bluetooth.
 pub(super) fn in_path(path: &str) -> Option<Sony> {

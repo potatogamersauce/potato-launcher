@@ -383,6 +383,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         }
         Target::FilterStrength => parse_scale_env(&text, 0.0, 1.0),
         Target::FilterVibrance => parse_scale_env(&text, -0.20, 0.40),
+        Target::LightGlow => parse_scale_env(&text, 0.0, 1.0),
         Target::FilterContrast => parse_scale_env(&text, -0.15, 0.25),
         Target::FilterSharpen => match text.trim() {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
@@ -437,6 +438,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::ColorFilter => larp_gpu::planes::ask_color_filter(value.unwrap_or(0.0) as u32),
         Target::FilterStrength => larp_gpu::planes::ask_filter_strength(value.unwrap_or(1.0)),
         Target::FilterVibrance => larp_gpu::planes::ask_filter_vibrance(value.unwrap_or(0.0)),
+        Target::LightGlow => crate::screenfx::set_glow(value.map_or(crate::screenfx::GLOW, |v| v as f32)),
         Target::FilterContrast => larp_gpu::planes::ask_filter_contrast(value.unwrap_or(0.0)),
         Target::FilterSharpen => larp_gpu::planes::ask_filter_sharpen(value.unwrap_or(0.0)),
         Target::RayReconstruction => larp_gpu::rr::ask(value.map(|v| v != 0.0)),
@@ -501,6 +503,7 @@ fn ours_status(target: Target) -> String {
         | Target::ColorFilter
         | Target::FilterStrength
         | Target::FilterVibrance
+        | Target::LightGlow
         | Target::FilterContrast
         | Target::FilterSharpen
         | Target::RayReconstructionPreset
@@ -1089,6 +1092,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::ColorFilter
             | Target::FilterStrength
             | Target::FilterVibrance
+            | Target::LightGlow
             | Target::FilterContrast
             | Target::FilterSharpen
             | Target::RayReconstruction
@@ -1147,6 +1151,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::ColorFilter
             | Target::FilterStrength
             | Target::FilterVibrance
+            | Target::LightGlow
             | Target::FilterContrast
             | Target::FilterSharpen
             | Target::RayReconstruction
@@ -1180,6 +1185,29 @@ fn guarded(o: &Opt, written: Option<f64>) -> Option<f64> {
     match written.or(o.title) {
         Some(now) => crate::guard::thinned(o.def.key, step, now),
         None => written,
+    }
+}
+
+/// Tests only: `LARP_SETTINGS_WATCH=<file>` is taken in like an imported settings file each time
+/// it is written again, so that one option can be compared in the same scene. (Potato)
+fn watched_file() {
+    use std::time::{Duration, Instant, SystemTime};
+    static FILE: std::sync::LazyLock<Option<PathBuf>> =
+        std::sync::LazyLock::new(|| std::env::var_os("LARP_SETTINGS_WATCH").map(PathBuf::from));
+    static SEEN: Mutex<Option<(Instant, Option<SystemTime>)>> = Mutex::new(None);
+    let Some(file) = FILE.as_ref() else { return };
+    let Ok(mut seen) = SEEN.try_lock() else { return };
+    if seen.is_some_and(|(at, _)| at.elapsed() < Duration::from_millis(500)) {
+        return;
+    }
+    let written = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+    let before = seen.replace((Instant::now(), written));
+    if written.is_none() || before.is_none_or(|(_, was)| was == written) {
+        return;
+    }
+    if let Some(s) = state().as_mut() {
+        let said = share::import_file(s, file);
+        tracing::info!("settings: taken from the watched file: {said}");
     }
 }
 
@@ -1381,6 +1409,8 @@ pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
     crate::guard::frame();
+    watched_file();
+    crate::aimassist::frame();
     let stepped = crate::guard::take_changed();
     if !stepped && !QUEUED.load(Ordering::Acquire) {
         return;

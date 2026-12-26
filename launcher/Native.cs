@@ -52,6 +52,20 @@ static class Native
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint nearest);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITOR i);
+    [StructLayout(LayoutKind.Sequential)] struct MONITOR { public int Size; public RECT All, Work; public uint Flags; }
+    /// A window without the system's frame would cover the taskbar when maximized: it gets the free area of its monitor.
+    /// An answer to WM_GETMINMAXINFO, with the size of a maximized window at 8 and its place at 16.
+    public static IntPtr KeepOffTaskbar(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
+    {
+        if (msg != 0x24) return IntPtr.Zero;
+        var m = new MONITOR { Size = Marshal.SizeOf(typeof(MONITOR)) }; if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref m)) return IntPtr.Zero;
+        int width = m.Work.Right - m.Work.Left, height = m.Work.Bottom - m.Work.Top;
+        if (height == m.All.Bottom - m.All.Top && width == m.All.Right - m.All.Left) height--; // a taskbar that hides itself still comes up
+        Marshal.WriteInt32(l, 16, m.Work.Left - m.All.Left); Marshal.WriteInt32(l, 20, m.Work.Top - m.All.Top);
+        Marshal.WriteInt32(l, 8, width); Marshal.WriteInt32(l, 12, height); return IntPtr.Zero;
+    }
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
@@ -138,6 +152,11 @@ static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string dev, int mode, ref DEVMODE m);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string dev, ref DEVMODE m, IntPtr w, uint flags, IntPtr p);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "ChangeDisplaySettingsExW")] static extern int ResetDisplay(string dev, IntPtr m, IntPtr w, uint flags, IntPtr p);
+    /// How many lines the main screen shows; 0 when Windows does not say. On an upright screen the shorter side.
+    public static int ScreenHeight()
+    {
+        var m = new DEVMODE(); m.size = (ushort)Marshal.SizeOf(typeof(DEVMODE)); return EnumDisplaySettingsW(null, -1, ref m) ? (int)Math.Min(m.width, m.height) : 0;
+    }
     /// A temporary change of the main screen: Windows also undoes it by itself when Potato ends. 0 goes back.
     public static bool Refresh(uint hz)
     {

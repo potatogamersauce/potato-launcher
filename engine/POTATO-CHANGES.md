@@ -83,3 +83,109 @@ else; the unchanged originals are beside them. Their licences are in `licences/`
 - 2026-12-25, crash in NVIDIA's driver (0xC0000409 in nvwgf2umx.dll), `background.rs`: the driver's
   threads that compile shaders again finish their work while the game loads and in menus, and rest
   while a world is played, so no shader is replaced while a list uses it (`LARP_BACKGROUND_LIMIT=0`: not).
+- 2026-12-25, the same crash, `background.rs`: from the first world on they rest until the game stops
+  drawing, also in menus, on the map and where little is drawn. They are also held between two jobs:
+  with a long queue they went on through the world, a core busy all the time.
+- 2026-12-25, heavy scenes, `guard.rs`: people, cars and far things come back at a fifth above the
+  frame rate asked for, not a third, which a small card did not reach again after one heavy scene.
+- 2026-12-25, long sessions, `pipeline/make.rs`: the release of pipelines not used for long
+  (`LARP_PSO_LRU=1`) passes over those made ahead and never drawn with.
+- 2026-12-25, look, `pipeline/make.rs`, `pipeline/precompile.rs`: the 260 pipelines of
+  the game's tiled lighting are always made ahead, kept and waited for. Left out until
+  they were made, they left black squares on the screen, mostly in cutscenes.
+- 2026-12-25, look, `crates/larp-hle/src/guard.rs`, `apps/larp/src/hooks.rs`: trees are
+  left alone, by the guard and by `LARP_TIER_A_TUNE` (`LARP_TREES_NEAR=1`: as before).
+- 2026-12-25, shadows, `guard.rs`: the guard leaves see-through shadows and the light through
+  leaves alone: without them palms threw large solid shadows that came and went with the frame rate.
+- 2026-12-25, `crates/larp-hle/src/settings/share.rs`: the exported file has Potato's name.
+- 2026-12-25, empty streets, `guard.rs`, `population.rs`: the guard leaves at least six in ten
+  people and half the cars (it was a fifth of both, and stayed there for whoever always plays below
+  the frame rate asked for), and the crowd setting counts once: the title multiplies its number by
+  its density, so 40 % on both had been 16 %.
+- 2026-12-25, crash records, `background.rs`: when a part of the game tells Windows to keep no
+  record of a crash, that is undone, so the launcher can name the file it happened in.
+- 2026-12-25, crash 0xC0000409 in NVIDIA's driver, `background.rs`,
+  `pipeline/make.rs`: the driver's threads that make shaders again rest from
+  before the title is let go, not from the first world on: a crash record showed a
+  replaced shader in use long after they had come to rest.
+- 2026-12-25, no ray tracing, `launcher/setup/no-rays.py`: only the 64 replacement
+  shaders that trace rays are taken from `shader-replace-no-rays` as built; the
+  others are the ones of `shader-replace`. Built behind `no_rays.hlsli` they gave
+  black squares and dark ground under lamps.
+- 2026-12-25, look, `crates/larp-hle/src/screenfx.rs`, `settings.rs`, `look.rs`, `crates/larp-game/src/settings.rs`:
+  the option "Light glow" (`light_glow`, `LARP_LIGHT_GLOW`): the strength of the game's bloom, 35 % of its
+  own unless the player chooses another.
+- 2026-12-25, look, `crates/larp-hle/src/modules/lifecycle.rs`: the game's window gets the icon also when it is
+  made unseen, which it always is; `crates/larp-gpu/assets/potato-128.rgba`: the new logo.
+- 2026-12-25, look, `shaders/replace/prop_foliage_gbuffer.hlsli`, `crates/larp-shader/src/emit/by_hash/code.rs`:
+  trees no longer flicker. While a tree goes from one level of detail to the next the title draws both, thinned
+  over two unrelated patterns, so that up to a quarter of the crown was in neither. Each level now stays whole
+  until the other one is.
+- 2026-12-25, keyboard and mouse, `gameinput/mouse.rs`, `docs/controls.example.ini`: moving the mouse turns the
+  camera with no key held, and the keys follow the usual PC layout. A file the player never changed takes the new
+  layout; the pad's buttons are untouched.
+- 2026-12-25, button pictures, `crates/larp-game/src/prompts/hook.rs`, `gameinput.rs`, `gameinput/playstation.rs`,
+  `apps/larp/src/run.rs`: they follow what the player used last: keys, an Xbox pad or a PlayStation pad (also behind a
+  remapper). `LARP_PROMPTS=xbox` and `playstation` now choose how a pad looks; `keys` always shows keys.
+- 2026-12-25, frame generation, `dlssfg.rs`: where DLSS was chosen but the card or driver has none, FSR generates
+  instead of nothing, and the menu says so.
+- 2026-12-26, icons, `crates/larp-game/src/prompts/switch.rs` (new): the button pictures change while the game runs.
+- 2026-12-26, keyboard, `gameinput/mouse.rs`: keys for the headlights (H) and the first-person view (V);
+  `gameinput/script.rs`: the `look` command of input scripts (tests).
+- 2026-12-26, textures, `pager.rs`: cards from 8 GB on start with a larger pool for streamed textures, and it also
+  grows while it is nearly full and the card has room, not only once a load was refused.
+- 2026-12-26, look, `barriers.rs`: bright blue specks and outlines on swamps and rivers. A texture the title discards on
+  its way to unordered access kept what the memory held before; it is cleared now.
+- 2026-12-26, shadows, `pipeline/host.rs`, `pipeline/make.rs`: a pipeline the driver refuses is asked for again, with
+  growing pauses. It was left out for the whole session: without the one that draws the sun's shadows, everything near
+  the player was in one shadow that moved along.
+- 2026-12-26, DualSense, `gameinput/sdl.rs`, `gameinput/playstation.rs`: SDL leaves Sony's pads to the engine's own
+  reader, which alone sends trigger effects and the light bar (`LARP_DUALSENSE=0`: as before).
+- 2026-12-26, minigames, `crates/larp-hle/src/scriptstick.rs` (new), `gameinput/mouse.rs`: the mouse is the right stick
+  while a script of the title asks for that stick, with no key held (`LARP_MOUSE_STICK=0`: off).
+- 2026-12-26, crash, `background.rs`, `pipeline/manifest.rs`: NVIDIA's driver compiles no shader a second time from the moment
+  the device is made. It did so while the world loaded, and the finished second versions were put in place at their first use,
+  on several recording threads at once: `0xC0000409` in `nvwgf2umx.dll` (`LARP_BACKGROUND_REST=play`: as before).
+- 2026-12-26, crash, `crates/larp-gpu/src/pipeset.rs` (new) and every place that gives a list its pipeline: one thread at a
+  time does so with NVIDIA's driver, and none during a present. The driver keeps the compiled versions of its shaders in a list
+  that the recording threads change in that call, while a present throws old ones away (`0xC0000005`, `0xC0000409`;
+  `LARP_SET_IN_TURN=0`: as before). `driverheap.rs` (new, `LARP_DRIVER_HEAP=check`): finds memory the driver uses after freeing it.
+- 2026-12-26, cards without ray tracing, `shaders/replace/no_rays.hlsli`, `2dc364df5d3278b8`, `940c2635dc1312f4`,
+  `apps/larp/build.rs`: soft light indoors, where every ray misses and rooms were black. Only in the folder without rays.
+- 2026-12-26, cards without ray tracing, `apps/larp/src/main.rs`: `LARP_SOFTWARE_RT=auto`, `on` and `off`.
+- 2026-12-26, cards without ray tracing, `deferred_lighting_common.hlsli`, `21e71a82`, `48e74d16`, `7fb750dd`: reflections
+  indoors are no brighter than the room (they showed the sky: white floors and walls); `0184869d6e47e5fa`: less haze there.
+- 2026-12-26, minigames, `scriptstick.rs`: also breaking into a car and looking at a thing held in the hand.
+- 2026-12-26, frame rate, `residency.rs`, `resource.rs`, `barriers.rs`, `frame.rs`: the change of 2026-12-24 is taken back.
+  The second copies of shadow maps (314, 160 MB) leave the card first only while unused for 600 frames, and come back at
+  their next use. Before, on 4 GB, the system moved those in use too once the map was opened or a mission began: seven
+  copies a frame over the bus took 43 ms, and 19 frames a second became 11 for the rest of the run (20 now).
+- 2026-12-26, frame rate, `residency.rs`, `host.rs`: textures and buffers that shaders write rank first for staying on the
+  card, as render targets do. In a mission on 4 GB one of them in the PC's memory cost 57 ms a frame: 7 frames a second,
+  16 now.
+- 2026-12-26, card memory, `rt.rs`, `present_queue.rs`: ray-tracing buffers and the present's picture rank first for staying on the card.
+- 2026-12-26, full screen, `host.rs`: while the window is borderless full screen it always covers its monitor. The title
+  resized it to the picture's size afterwards, so with a picture smaller than the monitor the game sat in a corner of the desktop.
+- 2026-12-26, names, `host.rs`, `overlay/panels_paint.rs`, `settings/draw.rs`, `lifecycle.rs`: window title, loading screen, menu
+  and panel show Potato and its version instead of the title's name.
+- 2026-12-26, prepared shaders, `shader_cache.rs`: a comment of the translator was reworded; kept translations stay valid.
+- 2026-12-26, flicker, `sharpen.rs`, `fsr.rs`, `dlssfg.rs`: with frame generation the sharpening goes down to half while the view
+  moves fast. Generated frames cannot keep the grain it makes, so leaves changed between grainy and smooth while turning
+  (`LARP_SHARPEN_MOVING=100`: as before).
+- 2026-12-26, OptiScaler, `apps/larp/src/mods.rs`: `LARP_OPTISCALER=1` loads OptiScaler from a folder of its own before Direct3D
+  (`optiscaler\` beside the program, or `LARP_OPTISCALER_PATH`). Off unless asked for; not part of this program.
+- 2026-12-26, minigames, `gameinput/mouse.rs`: a test that the mouse stick, keys and mouse buttons work in the same moment.
+- 2026-12-26, input, `gameinput/taps.rs`: a short press is kept for 300 ms until the title has read it (100 ms before). At a slow
+  frame it was dropped and the button seemed not to work.
+- 2026-12-26, aim assist, `aimassist.rs` (new), `gameinput.rs`, `apps/larp/src/run.rs`: off with keyboard and mouse, the title's
+  own with a pad, following what is in hand (`LARP_AIM_ASSIST`). A pad takes over from the mouse with a button, a trigger or a
+  clear push of a stick, not with a stick that rests off its middle.
+- 2026-12-26, a frame's way, `crates/larp-gpu/src/lag.rs` (new), `reflex.rs`, `xefg.rs`: with `LARP_CARD_TIMES` the log says how
+  long a frame takes from reading the buttons to the card's end, and where.
+- 2026-12-26, PC memory, `crates/larp-gpu/src/settle.rs` (new): the process held 14 GB and used 2. While the PC is short of
+  memory, idle pages leave the working set in steps of 2 MB (`LARP_MEMORY_SETTLE=off`: as before).
+- 2026-12-26, look, `screenfx.rs`: "Light glow" also weakens the lens flares: with the glow at 35 % every lamp still threw
+  star-shaped rays and coloured ghosts at their full strength, which made clubs look overexposed.
+- 2026-12-26, missing models, `pager.rs`: a title that is refused memory for streamed models and textures gets more, up to
+  1 GB over the budget set for the card, and gives it back when calm (`LARP_STREAM_RELIEF=0`: not). A budget set at launch
+  never moved: after 17 minutes on 4 GB up to 9,234 requests a minute were refused.

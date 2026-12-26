@@ -90,7 +90,7 @@ pub fn pipelines(
         let p = Arc::new(pending);
         if p.is_compute() {
             compute_todo.push(p.clone());
-        } else if !used_only && super::make::worth_making(p.key()) {
+        } else if !used_only && (super::make::worth_making(p.key()) || p.lights()) {
             if p.has_graphics() && with_variant.contains(p.key()) {
                 graphics_todo.push(Arc::new(Pending::quad_of(&p)));
             }

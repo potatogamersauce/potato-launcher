@@ -72,6 +72,9 @@ bash build.sh installer    # out/Potato-Setup.exe
 says which. NVIDIA's, Intel's and AMD's upscaling files are not part of this project: the launcher gets them from their makers when
 the player agrees, and checks every file.
 
+The replacement shaders in the release are not byte for byte what a build of these sources makes. If lamps look wrong with your own build,
+take the folders `shader-replace` and `shader-replace-no-rays` from the portable version.
+
 </details>
 
 ## Licence

@@ -1,4 +1,4 @@
-POTATO 5.0.4 - Xbox Series compatibility launcher and engine, tuned for graphics cards with 4 GB
+POTATO 5.0.5 - Xbox Series compatibility launcher and engine, tuned for graphics cards with 4 GB
 Made by Alyong
 
 START
@@ -30,7 +30,7 @@ IN THE GAME
 KEEPING THE FRAME RATE UP
   When a scene is too heavy, Potato thins far and small things, grass and passers-by, and shows people and
   cars further off in less detail, until it is light again.
-  Cutscenes always get the full crowd and distance. Setup page: "Keep the frame rate up".
+  At least six in ten people stay. Cutscenes always get the full crowd and distance. Setup page: "Keep the frame rate up".
 
 FRAME GENERATION
   XeSS 2x is the default. Other choices are on the Settings page under Upscaling: "Frame generator".

@@ -38,19 +38,41 @@ class Parts
     /// What this card still needs, such as "XeSS from Intel and FSR from AMD". Null when everything is there.
     public static string Missing() { var w = Wanted().Select(p => p.What + " from " + p.Maker).ToArray(); return w.Length == 0 ? null : w.Length == 1 ? w[0] : string.Join(", ", w.Take(w.Length - 1)) + " and " + w.Last(); }
 
+    // ---- OptiScaler, only for players who switch it on: https://github.com/optiscaler/OptiScaler, GPL-3.0
+    public const string OptiVersion = "0.9.5"; const string OptiFrom = "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z", OptiSha = "77E3ED76BED04E1FB32BACB5A72799FF172F3DA22ED5231C0CF3E84FE6761662";
+    public static string OptiDir { get { return Path.Combine(App.EngineDir(App.Mode), "optiscaler"); } }
+    public static bool OptiOn { get { return App.Config.Get("fast", "LARP_OPTISCALER") == "1"; } }
+    public static bool OptiMissing { get { return OptiOn && !File.Exists(Path.Combine(OptiDir, "OptiScaler.dll")); } }
+    /// Fetches OptiScaler instead of the makers' files.
+    public bool Opti;
+    void GetOpti()
+    {
+        App.Log("fetching OptiScaler " + OptiVersion); Directory.CreateDirectory(App.LogsDir); string pack = Path.Combine(App.LogsDir, "fetch.7z"), made = OptiDir + ".new";
+        try
+        {
+            Fetch(OptiFrom, pack, OptiSha, x => Tell("OptiScaler", x)); if (Directory.Exists(made)) Directory.Delete(made, true); Directory.CreateDirectory(made);
+            // .NET cannot open this kind of archive, Windows' own tar can (Windows 11, and 10 with its updates).
+            string tar = Path.Combine(Environment.SystemDirectory, "tar.exe"); if (!File.Exists(tar)) throw new InvalidOperationException("this Windows has no tar.exe to unpack it.");
+            using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(tar, "-xf \"" + pack + "\" -C \"" + made + "\"") { UseShellExecute = false, CreateNoWindow = true })) { if (!p.WaitForExit(180000)) { p.Kill(); throw new TimeoutException("unpacking took too long."); } if (p.ExitCode != 0) throw new InvalidDataException("this Windows could not unpack it. Unpack OptiScaler " + OptiVersion + " yourself into " + App.Shown(OptiDir) + "."); }
+            if (!File.Exists(Path.Combine(made, "OptiScaler.dll"))) throw new InvalidDataException("OptiScaler.dll is not in the archive.");
+            string had = Path.Combine(OptiDir, "OptiScaler.ini"); if (File.Exists(had)) File.Copy(had, Path.Combine(made, "OptiScaler.ini"), true); // the player's own choices stay
+            if (Directory.Exists(OptiDir)) Directory.Delete(OptiDir, true); Directory.Move(made, OptiDir);
+        }
+        finally { File.Delete(pack); if (Directory.Exists(made)) Directory.Delete(made, true); }
+    }
+
     public string Text = "Starting"; public double Part; public event Action Changed; public event Action<string> Ended; volatile bool stop; DateTime told;
     public void Stop() { stop = true; }
     public void Start()
     {
         new Thread(() =>
         {
-            string wrong = null; try { Get(); } catch (Exception e) { App.Log("ERROR files: " + e); wrong = stop ? "" : "The upscaling files could not be fetched: " + e.Message; }
+            string wrong = null; try { if (Opti) GetOpti(); else Get(); } catch (Exception e) { App.Log("ERROR files: " + e); wrong = stop ? "" : (Opti ? "OptiScaler" : "The upscaling files") + " could not be fetched: " + e.Message; }
             var h = Ended; if (h != null) h(wrong);
         }) { IsBackground = true, Name = "files" }.Start();
     }
     void Get()
     {
-        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2, which .NET Framework does not always choose itself
         var all = Wanted(); for (int n = 0; n < all.Count; n++)
         {
             var p = all[n]; int at = n; App.Log("fetching " + p.What + " from " + p.Maker); Directory.CreateDirectory(App.LogsDir);
@@ -83,6 +105,7 @@ class Parts
     }
     public void Fetch(string from, string to, string sha, Action<double> at)
     {
+        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2, which .NET Framework does not always choose itself
         var q = WebRequest.Create(from); q.Timeout = 30000; var w = q as HttpWebRequest; if (w != null) { w.UserAgent = "Potato"; w.ReadWriteTimeout = 30000; }
         using (var r = q.GetResponse()) using (var s = r.GetResponseStream()) using (var f = File.Create(to))
         {

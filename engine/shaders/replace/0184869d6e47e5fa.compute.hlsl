@@ -743,6 +743,11 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
                     amb_irrad = base_occ * mad(mad(-env_0, gi_s, sky_col), gi_w, mul_legacy_s3(env_0, gi_s));
                 }
 
+#ifdef POTATO_NO_RAYS
+                // Every ray misses, so the traced light takes each room for open air: its haze shone with the whole sky and rooms were
+                // milky. The first metres get a small part of it; what is far away, where outdoor haze is seen, keeps all.
+                amb_irrad *= lerp(0.12f, 1.0f, smoothstep(12.0f, 90.0f, sample_t));
+#endif
                 amb_base = (ld1(cb_vol, vol_b, 2584u) * above_gnd_vis) * amb_irrad;
                 amb_fog  = ld1(cb_vol, vol_b, 2604u) * amb_base;
             }

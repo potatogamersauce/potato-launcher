@@ -4023,6 +4023,9 @@ fn create() -> windows::core::Result<Host> {
             crate::pix::mark_attached();
         }
         let device = create_host_device()?;
+        crate::background::device_made();
+        #[cfg(windows)]
+        crate::driverheap::device_made();
         // Before anything else has a static sampler.
         crate::pipeline::samplers::prime(&device);
         crate::tdr::log();
@@ -4883,7 +4886,7 @@ fn record_plane_pass(
     unsafe {
         list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         list.SetGraphicsRootSignature(&root);
-        list.SetPipelineState(&pipeline);
+        crate::pipeset::set(&list, &pipeline);
         list.IASetPrimitiveTopology(
             windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4),
         );
@@ -11004,7 +11007,7 @@ impl Host {
                         // compare after the lists hashes the declared
                         // pieces and flags those whose hash is another.
                         list.SetComputeRootSignature(&work.root);
-                        list.SetPipelineState(&work.pso);
+                        crate::pipeset::set(&list, &work.pso);
                         list.SetComputeRootShaderResourceView(1, shadow.buffer.GetGPUVirtualAddress());
                         list.SetComputeRootUnorderedAccessView(2, before.GetGPUVirtualAddress());
                         list.SetComputeRootUnorderedAccessView(3, work.differs.0.GetGPUVirtualAddress());
@@ -11187,7 +11190,7 @@ impl Host {
                     }
                     list.ResourceBarrier(&pre_uav);
                     list.SetComputeRootSignature(&work.root);
-                    list.SetPipelineState(&work.pso);
+                    crate::pipeset::set(&list, &work.pso);
                     list.SetComputeRootUnorderedAccessView(3, work.differs.0.GetGPUVirtualAddress());
                     for r in plan.ranges.iter().filter(|r| r.compared) {
                         let Some((_, Some(before), size)) = r.shadow.card_sides() else {
@@ -11208,7 +11211,7 @@ impl Host {
                     if flown && let Some(inflight) = &work.inflight {
                         list.ResourceBarrier(&[uav_barrier_for(&work.differs.0)]);
                         list.SetComputeRootSignature(&inflight.root);
-                        list.SetPipelineState(&inflight.pso);
+                        crate::pipeset::set(&list, &inflight.pso);
                         list.SetComputeRootUnorderedAccessView(2, work.differs.0.GetGPUVirtualAddress());
                         list.SetComputeRootUnorderedAccessView(3, inflight.table.0.GetGPUVirtualAddress());
                         list.SetComputeRootUnorderedAccessView(4, inflight.fetched.0.GetGPUVirtualAddress());
@@ -17149,8 +17152,6 @@ struct Meter {
     /// ([`Meter::intervals_line`]).
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
-    /// The caption the window had, once read.
-    caption: Option<Vec<u16>>,
     plots: Plots,
 }
 
@@ -17166,7 +17167,6 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
-            caption: None,
             plots: Plots::new(),
         }
     }
@@ -17556,21 +17556,8 @@ impl Meter {
                 }
             }
         }
-        if self.caption.is_none() {
-            // The window's own text, read without a message.
-            let mut buffer = vec![0u16; 512];
-            // SAFETY: a window handle and a buffer of that length.
-            let n = unsafe { InternalGetWindowText(hwnd, &mut buffer) };
-            buffer.truncate(n.max(0) as usize);
-            // The title gives its window its working name; the taskbar shows the game's.
-            if String::from_utf16_lossy(&buffer) == "Americas" {
-                buffer = "Grand Theft Auto VI".encode_utf16().collect();
-            }
-            self.caption = Some(buffer);
-        }
-        let Some(caption) = &self.caption else { return };
-        let text = format!(" | {fps:.0} fps");
-        let mut text: Vec<u16> = "Potato | ".encode_utf16().chain(caption.iter().copied()).chain(text.encode_utf16()).collect();
+        // The program's own name and version, never the title's.
+        let mut text: Vec<u16> = format!("Potato {} | {fps:.0} fps", build_name()).encode_utf16().collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
         // which may not pump for a while), so a thread of ours does it and
@@ -20605,9 +20592,9 @@ impl Host {
                 buffer.inspect(|b| {
                     crate::hostmem::committed(pool, &reported_heap, b);
                     if let Some(heap) = &placed_heap {
-                        crate::residency::set_heap(&self.device, heap, crate::residency::Priority::Elevated);
+                        crate::residency::set_heap(&self.device, heap, crate::residency::Priority::Critical);
                     } else {
-                        crate::residency::set_resource(&self.device, b, crate::residency::Priority::Elevated);
+                        crate::residency::set_resource(&self.device, b, crate::residency::Priority::Critical);
                     }
                     note_buffer("mapped in the card's memory", b, size);
                 })?,
@@ -20663,7 +20650,7 @@ impl Host {
         MADE[4].fetch_add(1, Ordering::Relaxed);
         MADE[5].fetch_add(size, Ordering::Relaxed);
         crate::hostmem::heap(pool, &heap);
-        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
+        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Critical);
         note_buffer("unordered access, over a heap of its own the CPU maps", &buffer, size);
         Some((buffer, heap, data.cast()))
     }
@@ -20760,7 +20747,7 @@ impl Host {
         match made {
             Ok(()) => buffer.inspect(|b| {
                 crate::hostmem::committed(pool, &heap, b);
-                crate::residency::set_resource(&self.device, b, crate::residency::Priority::Elevated);
+                crate::residency::set_resource(&self.device, b, crate::residency::Priority::Critical);
                 note_buffer("unordered access", b, size);
             }),
             Err(e) => {
@@ -20815,7 +20802,7 @@ impl Host {
         match made {
             Ok(()) => buffer.inspect(|b| {
                 crate::hostmem::committed(pool, &heap, b);
-                crate::residency::set_resource(&self.device, b, crate::residency::Priority::Elevated);
+                crate::residency::set_resource(&self.device, b, crate::residency::Priority::Critical);
                 note_buffer("unordered access (enhanced)", b, size);
             }),
             Err(e) => {
@@ -20868,7 +20855,7 @@ impl Host {
                 ).map(|()| {
                     if let Some(buffer) = &buffer {
                         crate::hostmem::committed(Pool::Copies, &heap, buffer);
-                        crate::residency::set_resource(&self.device, buffer, crate::residency::Priority::Elevated);
+                        crate::residency::set_resource(&self.device, buffer, crate::residency::Priority::Critical);
                         note_buffer("unordered access", buffer, size);
                     }
                 })
@@ -20942,7 +20929,7 @@ impl Host {
             }
         };
         crate::hostmem::heap(pool, &heap);
-        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
+        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Critical);
         let buffer = self.uav_buffer_from(&heap, lead, size)?;
         note_buffer("unordered access, over a heap of its own", &buffer, size);
         Some((buffer, heap))
@@ -21233,6 +21220,10 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
         }
         return true;
     }
+    if message == WM_WINDOWPOSCHANGING && lparam != 0 {
+        // SAFETY: the message's structure, for as long as the message is handled.
+        return unsafe { keep_covering(HWND(hwnd), &mut *(lparam as *mut WINDOWPOS)) };
+    }
     if message == WM_ACTIVATE && hwnd as usize == SHOWN_IN.load(Ordering::Acquire) {
         let topmost = WINDOWED
             .lock()
@@ -21332,6 +21323,42 @@ impl Borderless {
     }
 }
 
+/// The place and size of a borderless window on `monitor`: left, top, width, height.
+fn covering(monitor: windows::Win32::Foundation::RECT, short: bool) -> [i32; 4] {
+    let h = monitor.bottom - monitor.top;
+    [monitor.left, monitor.top, monitor.right - monitor.left, if short { h.saturating_sub(1) } else { h }]
+}
+
+/// While `hwnd` is borderless it covers its monitor, whatever is asked for: the title sets its window to
+/// the size of its picture once more after the switch, and a picture smaller than the monitor then stood
+/// in the corner without a frame (seen at 1664x936 on 1920x1080, 2026-12-26). True: the place was put right.
+fn keep_covering(hwnd: HWND, pos: &mut WINDOWPOS) -> bool {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    let short = {
+        let was = WINDOWED.lock().unwrap_or_else(|e| e.into_inner());
+        match was.as_ref() {
+            Some(w) if w.hwnd == hwnd.0 as usize => w.topmost,
+            _ => return false,
+        }
+    };
+    // Put away to the taskbar, or neither moved nor sized.
+    if pos.flags.contains(SWP_NOMOVE | SWP_NOSIZE) || pos.x <= -32000 {
+        return false;
+    }
+    let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: plain questions about a window of ours.
+    if !unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor) }.as_bool() {
+        return false;
+    }
+    let [x, y, cx, cy] = covering(monitor.rcMonitor, short);
+    if [pos.x, pos.y, pos.cx, pos.cy] != [x, y, cx, cy] {
+        tracing::debug!(asked = ?[pos.x, pos.y, pos.cx, pos.cy], "the borderless window keeps covering its monitor");
+    }
+    (pos.x, pos.y, pos.cx, pos.cy) = (x, y, cx, cy);
+    pos.flags &= !(SWP_NOMOVE | SWP_NOSIZE);
+    true
+}
+
 /// Makes `hwnd` a borderless window over the monitor it is on, or, if it
 /// is one, puts back its frame, place and size. On the window's thread.
 fn switch_borderless(hwnd: HWND) {
@@ -21389,24 +21416,12 @@ fn switch_borderless(hwnd: HWND) {
             wine: on_wine(),
         }
         .stays_short();
-        let borderless_h = if short {
-            (m.bottom - m.top).saturating_sub(1)
-        } else {
-            m.bottom - m.top
-        };
-        // When `borderless_h` is 1 px shorter than the monitor to stay in DWM Composed Flip,
+        let [x, y, cx, cy] = covering(m, short);
+        // When it is 1 px shorter than the monitor to stay in DWM Composed Flip,
         // Windows Shell does not treat the window as fullscreen and leaves the taskbar on top.
         // Promote to HWND_TOPMOST while active (cleared on WM_ACTIVATE WA_INACTIVE for Alt+Tab).
         let z_after = if short { HWND_TOPMOST } else { HWND_TOP };
-        let _ = SetWindowPos(
-            hwnd,
-            Some(z_after),
-            m.left,
-            m.top,
-            m.right - m.left,
-            borderless_h,
-            SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
-        );
+        // Kept first: the title answers the new size at once, inside the next call ([`keep_covering`]).
         *WINDOWED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Windowed {
             hwnd: hwnd.0 as usize,
             style,
@@ -21414,6 +21429,15 @@ fn switch_borderless(hwnd: HWND) {
             placement,
             topmost: short,
         });
+        let _ = SetWindowPos(
+            hwnd,
+            Some(z_after),
+            x,
+            y,
+            cx,
+            cy,
+            SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+        );
         tracing::debug!(
             left = m.left,
             top = m.top,
@@ -21443,6 +21467,14 @@ mod alt_enter_tests {
 
     fn a_window_before() -> Windowed {
         Windowed { hwnd: 1, style: 0, ex_style: 0, placement: WINDOWPLACEMENT::default(), topmost: false }
+    }
+
+    /// The whole monitor, wherever it stands; one line less where the window has to stay composed.
+    #[test]
+    fn a_borderless_window_covers_its_monitor() {
+        let monitor = windows::Win32::Foundation::RECT { left: -1920, top: 40, right: 0, bottom: 1120 };
+        assert_eq!(super::covering(monitor, false), [-1920, 40, 1920, 1080]);
+        assert_eq!(super::covering(monitor, true), [-1920, 40, 1920, 1079]);
     }
 
     /// The callback gets the mode the window ended in: borderless after a

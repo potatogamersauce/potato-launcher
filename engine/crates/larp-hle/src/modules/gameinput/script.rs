@@ -73,6 +73,8 @@ enum What {
     Key(u8, Duration),
     /// The pointer to a place in the window, and whether the left button is pressed there.
     Mouse(f32, f32, bool),
+    /// The captured mouse moves by this many counts.
+    Look(i32, i32),
 }
 
 const KEYS: [(&str, u8); 22] = [
@@ -81,6 +83,10 @@ const KEYS: [(&str, u8); 22] = [
     ("SHIFT", 0xA0), ("CTRL", 0xA2), ("ALT", 0xA4), ("BACKSPACE", 0x08), ("CAPSLOCK", 0x14), ("F1", 0x70),
     ("F5", 0x74), ("F8", 0x77), ("F11", 0x7A),
 ];
+
+fn counts(word: &str) -> Result<i32, String> {
+    word.parse().map_err(|_| format!("`{word}` is not a number of mouse counts"))
+}
 
 fn key(word: &str) -> Result<u8, String> {
     if let Some(k) = KEYS.iter().find(|k| k.0.eq_ignore_ascii_case(word)) {
@@ -120,6 +126,7 @@ impl fmt::Display for What {
             What::Stick(s, x, y) => write!(f, "stick {} {x} {y}", side_name(s)),
             What::Trigger(s, v) => write!(f, "trigger {} {v}", side_name(s)),
             What::Key(k, held) => write!(f, "key {k:#x} {} ms", held.as_millis()),
+            What::Look(x, y) => write!(f, "look {x} {y}"),
             What::Mouse(x, y, press) => write!(f, "{} {x} {y}", if press { "click" } else { "mouse" }),
         }
     }
@@ -187,6 +194,7 @@ fn what(words: &[&str]) -> Result<What, String> {
         ["key", k] => What::Key(key(k)?, PRESS),
         ["key", k, ms] => What::Key(key(k)?, Duration::from_millis(ms.parse().map_err(|_| format!("`{ms}` is no hold in milliseconds"))?)),
         ["mouse", x, y] => What::Mouse(level(x, 0.0)?, level(y, 0.0)?, false),
+        ["look", x, y] => What::Look(counts(x)?, counts(y)?),
         ["click", x, y] => What::Mouse(level(x, 0.0)?, level(y, 0.0)?, true),
         _ => return Err("not a step (press, down, up, stick, trigger, key, mouse, click)".into()),
     })
@@ -341,6 +349,10 @@ impl Scripted {
                     self.keys.push((now + held, k));
                 }
                 What::Mouse(x, y, press) => point(x, y, press),
+                What::Look(x, y) => {
+                    super::mouse::script_has_mouse();
+                    super::mouse::moved(x, y);
+                }
             }
         }
     }
@@ -370,7 +382,11 @@ impl Source for Scripted {
             return host;
         }
         self.advance();
-        Some(self.over(host.unwrap_or_default()))
+        let pad = self.over(host.unwrap_or_default());
+        if pad.meant() {
+            super::in_hand(true);
+        }
+        Some(pad)
     }
     fn keys(&mut self) -> Vec<super::KeyState> {
         let mut keys = self.host.keys();

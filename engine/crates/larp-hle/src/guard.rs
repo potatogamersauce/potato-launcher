@@ -40,21 +40,27 @@ pub fn thinned(key: &str, step: u8, now: f64) -> Option<f64> {
         "grass_lod" => least([1.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5], 0.25),
         "vehicle_hd_count" => Some(if i == 0 { now } else { now.min(1.0) }),
         "small_cull_threshold" => Some(now.max([0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 4.0][i])),
-        // Shadows of smoke, of grass and of see-through things, and the light through leaves:
-        // little to see in a fight, and drawn again for every light.
+        // Shadows of smoke and of grass: little to see in a fight, and drawn again for every light.
+        // (Not "shadow_alpha_shadow_quality" and "alpha_transmission": without them the leaves of a
+        // palm throw the shadow of the whole card they are painted on, a large dark patch on the
+        // ground around the player that comes and goes with the frame rate.)
         "shadow_particle_shadows" | "shadow_long_shadows" => Some(if i < 2 { now } else { 0.0 }),
-        "shadow_grass_shadows" | "shadow_alpha_shadow_quality" | "alpha_transmission" => {
-            Some(if i < 2 { now } else { now.min(0.0) })
-        }
+        "shadow_grass_shadows" => Some(if i < 2 { now } else { now.min(0.0) }),
         "decal_quality" | "water_tessellation_quality" => Some(if i < 3 { now } else { now.min(0.0) }),
-        "tree_quality" => Some(if i < 5 { now } else { now.min(0.0) }),
+        // (Not "tree_quality": trees changed shape before the player's eyes each time a step came or went.)
         _ => None,
     }
 }
 
-/// The part of the people and the cars that still appear at a step.
+/// The part of the people that still appear at a step. Never fewer than six in ten: a card that
+/// always plays below the floor stays at the last step, and with a fifth its streets were empty.
 pub fn crowd_part(step: u8) -> f32 {
-    [1.0, 1.0, 0.8, 0.6, 0.4, 0.3, 0.2][usize::from(step.min(MOST))]
+    [1.0, 1.0, 0.9, 0.8, 0.7, 0.65, 0.6][usize::from(step.min(MOST))]
+}
+
+/// The part of the cars that still appear at a step.
+pub fn traffic_part(step: u8) -> f32 {
+    [1.0, 1.0, 0.9, 0.75, 0.6, 0.55, 0.5][usize::from(step.min(MOST))]
 }
 
 /// The part of the distances at which people and cars change to their simpler models at a step.
@@ -196,6 +202,8 @@ const SETTLE: f32 = 2.0;
 /// that turned out too early.
 const LIGHT: f32 = 10.0;
 const LIGHT_MOST: f32 = 80.0;
+/// How far above the floor a scene is light.
+const SPARE: f32 = 1.2;
 /// A frame longer than this is a pause, not the scene.
 const PAUSE: f32 = 0.5;
 
@@ -227,8 +235,10 @@ impl Watch {
         self.usual = if self.usual == 0.0 { seconds } else { self.usual + (seconds - self.usual) * part };
         self.stood += seconds;
         let fps = 1.0 / self.usual;
-        // Given back only with a third to spare: the step itself takes some of it.
-        self.light = if fps > self.floor * 1.35 { self.light + seconds } else { 0.0 };
+        // Given back only with a fifth to spare: the step itself takes some of it. (With a third, a
+        // card that plays at 21 to 24 frames kept the simple people and cars for good after one
+        // heavy scene. A step given back too early doubles the wait, so it does not go to and fro.)
+        self.light = if fps > self.floor * SPARE { self.light + seconds } else { 0.0 };
         if fps < self.floor && self.step < MOST && self.stood >= SETTLE {
             if self.gave_back && self.stood < 30.0 {
                 self.wait = (self.wait * 2.0).min(LIGHT_MOST);
@@ -293,7 +303,7 @@ pub fn frame() {
         tracing::info!("heavy scene guard: step {step} of {MOST} at {fps:.1} fps");
         run.before = Some((fps, now));
         STEP.store(step, Ordering::Relaxed);
-        crate::population::set_guard(crowd_part(step));
+        crate::population::set_guard(crowd_part(step), traffic_part(step));
         set_models(model_part(step));
         CHANGED.store(true, Ordering::Release);
     }
@@ -322,7 +332,7 @@ mod tests {
         assert_eq!(run(&mut w, 17.0, 30.0), [3, 4, 5, 6]);
         // Above the floor but with nothing to spare: it stays.
         assert!(run(&mut w, 20.0, 60.0).is_empty());
-        assert_eq!(run(&mut w, 30.0, 80.0), [5, 4, 3, 2, 1, 0]);
+        assert_eq!(run(&mut w, 22.0, 80.0), [5, 4, 3, 2, 1, 0]);
     }
 
     #[test]
@@ -404,7 +414,7 @@ mod tests {
             for v in [0.0, 0.25, 0.5, 1.0, 4.0] {
                 assert!(thinned("object_detail_distance", step, v).unwrap() <= v);
                 assert!(thinned("grass_lod", step, v).unwrap() <= v);
-                for key in ["vehicle_hd_count", "shadow_long_shadows", "shadow_grass_shadows", "decal_quality", "tree_quality"] {
+                for key in ["vehicle_hd_count", "shadow_long_shadows", "shadow_grass_shadows", "decal_quality"] {
                     assert!(thinned(key, step, v).unwrap() <= v);
                     assert_eq!(thinned(key, 0, v), Some(v));
                 }
@@ -412,7 +422,9 @@ mod tests {
                 assert!(thinned("small_cull_threshold", step, v).unwrap() >= v);
             }
             assert_eq!(thinned("resolution", step, 1.0), None);
-            assert!(crowd_part(step) <= 1.0);
+            assert_eq!(thinned("shadow_alpha_shadow_quality", step, 1.0), None);
+            assert_eq!(thinned("alpha_transmission", step, 1.0), None);
+            assert!((0.6..=1.0).contains(&crowd_part(step)) && (0.5..=1.0).contains(&traffic_part(step)));
         }
         assert_eq!(thinned("object_detail_distance", 0, 0.5), Some(0.5));
         assert_eq!(thinned("object_detail_distance", MOST, 0.5), Some(0.25));

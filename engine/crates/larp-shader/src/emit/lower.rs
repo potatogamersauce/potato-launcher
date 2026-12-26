@@ -19051,7 +19051,7 @@ pub(crate) fn with_dynamic_mesh<R>(on: bool, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// Whether `LARP_DYNAMIC_MESH` is enabled (default OFF in v4.4: late-alloc GTA VI
+/// Whether `LARP_DYNAMIC_MESH` is enabled (default OFF in v4.4: late-alloc title
 /// mesh shaders regress `+0.6–0.8 ms` from the 2× `BAR.SYNC` + `@lds` path and
 /// block upstream `#5449` 1-Wave32 mesh folding; set `LARP_DYNAMIC_MESH=1` / `on`
 /// to opt in for testing).

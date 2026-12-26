@@ -107,12 +107,12 @@ class Launcher
 
     public Launcher(bool direct)
     {
-        this.direct = direct; Win = (Window)XamlReader.Load(App.Resource("main.xaml")); Win.Icon = Image("potato.png"); F<Image>("Logo").Source = Image("potato.png"); F<Border>("Hero").Background = Art();
+        this.direct = direct; Win = (Window)XamlReader.Load(App.Resource("main.xaml")); Win.Icon = Image("potato.png"); F<Image>("Logo").Source = Image("potato.png"); F<TextBlock>("RailVersion").Text = "Version " + App.Version; F<Border>("Hero").Background = Art();
         chart = new Chart { Ink = B("Skin"), Line = B("Line"), Muted = B("Muted") }; F<Border>("ChartHost").Child = chart;
         F<Button>("Min").Click += delegate { Win.WindowState = WindowState.Minimized; };
         F<Button>("Max").Click += delegate { Win.WindowState = Win.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; };
         F<Button>("Close").Click += delegate { Win.Close(); };
-        Win.StateChanged += delegate { F<Border>("Frame").Padding = Win.WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0); };
+        Win.SourceInitialized += delegate { System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(Win).Handle).AddHook(Native.KeepOffTaskbar); };
         Win.Closing += (o, e) =>
         {
             if (Running) { e.Cancel = true; Win.WindowState = WindowState.Minimized; Toast("Potato stays open while the game runs."); return; }
@@ -220,14 +220,16 @@ class Launcher
         foreach (var g in Catalog.Groups) { var c = new RadioButton { Content = g, GroupName = "grp", Style = (Style)Application.Current.Resources["Chip"], IsChecked = g == group }; string n = g; c.Checked += delegate { group = n; F<TextBox>("Search").Text = ""; Settings(); }; F<WrapPanel>("Chips").Children.Add(c); }
         F<TextBox>("Search").TextChanged += delegate { F<TextBlock>("SearchHint").Visibility = F<TextBox>("Search").Text == "" ? Visibility.Visible : Visibility.Collapsed; Settings(); };
         F<Button>("Reset").Click += delegate { if (Closed() && Ask("Go back to the settings Potato has for your graphics card? Your current settings are kept in a backup file.")) Try(() => { GameSettings.Restore(); Settings(); Toast("The settings for your card are back."); }); };
-        F<Button>("Import").Click += delegate { if (!Closed()) return; var d = new Microsoft.Win32.OpenFileDialog { Filter = "Settings (*.ini)|*.ini", InitialDirectory = SetsFolder() }; if (d.ShowDialog(Win) == true) Try(() => { int n = GameSettings.Import(d.FileName); Settings(); Toast(n == 0 ? "No known settings were found in that file." : n + " settings loaded. The old ones are kept as a backup in the same folder."); }); };
-        F<Button>("Export").Click += delegate { var d = new Microsoft.Win32.SaveFileDialog { Filter = "Settings (*.ini)|*.ini", FileName = "My settings.ini", InitialDirectory = SetsFolder() }; if (d.ShowDialog(Win) == true) Try(() => { File.Copy(GameSettings.FilePath, d.FileName, true); Toast("Saved."); }); };
+        F<Button>("Import").Click += delegate { if (!Closed()) return; var d = new Microsoft.Win32.OpenFileDialog { Title = "Choose a settings file", Filter = "Settings (*.ini)|*.ini", InitialDirectory = SetsFolder() }; if (d.ShowDialog(Win) == true) Try(() => Bring(d.FileName)); };
+        F<Button>("Export").Click += delegate { var d = new Microsoft.Win32.SaveFileDialog { Title = "Save your settings as a file", Filter = "Settings (*.ini)|*.ini", FileName = "Potato settings " + App.Name(App.Mode) + ".ini", InitialDirectory = SetsFolder() }; if (d.ShowDialog(Win) == true) Try(() => { GameSettings.Export(d.FileName); Toast("Settings saved. You can share the file: it has no folders or names of this PC in it."); }); };
 
-        F<Button>("ModsPick").Click += delegate { var p = Folder("Choose the folder that holds your mods", F<TextBox>("ModsPath").Text); if (p != null) { App.Config.Set("potato", "mods_last", p); App.Put("potato", "mods_folder", p); Mods(); } };
-        F<Button>("ModsOpen").Click += delegate { Try(() => Open(F<TextBox>("ModsPath").Text)); };
+        F<Button>("ModsPick").Click += delegate { var p = Folder("Choose the folder that holds your mods", ModsDir); if (p != null) { App.Config.Set("potato", "mods_last", p); App.Put("potato", "mods_folder", p); Mods(); } };
+        F<Button>("ModsOpen").Click += delegate { Try(() => Open(ModsDir)); };
         F<Button>("SaveNow").Click += delegate { Try(() => { if (!Saves.Any(App.SavesDir)) { Toast("There are no saves yet."); return; } Saves.Backup(Math.Max(1, Saves.Keep), null, true); SavesPage(); Toast("Saves backed up."); }); };
         F<Button>("SaveOpen").Click += delegate { Try(() => Open(App.SavesDir)); };
-        F<Button>("SaveImport").Click += delegate { var p = Folder("Choose a saves folder", App.Root); if (p != null) BringSaves(Directory.Exists(Path.Combine(p, App.TitleId, "saves")) ? Path.Combine(p, App.TitleId, "saves") : Directory.Exists(Path.Combine(p, "saves")) ? Path.Combine(p, "saves") : p, p); };
+        F<Button>("SaveImport").Click += delegate { var p = Folder("Choose a saves folder", App.Root); if (p != null) Try(() => BringSaves(Saves.Root(p), p)); };
+        F<Button>("SaveExport").Click += delegate { if (!Saves.Any(App.SavesDir)) { Toast("There are no saves yet."); return; } var d = new Microsoft.Win32.SaveFileDialog { Title = "Save your progress as a file", Filter = "Potato save (*.zip)|*.zip", FileName = "Potato save " + DateTime.Now.ToString("yyyy-MM-dd HHmm") + ".zip" }; if (d.ShowDialog(Win) == true) Try(() => { Saves.Export(d.FileName); Toast(Running ? "Save exported, as of the game's last autosave." : "Save exported. Keep the file safe, or bring it in on another PC."); }); };
+        F<Button>("SaveFile").Click += delegate { if (!Closed()) return; var d = new Microsoft.Win32.OpenFileDialog { Title = "Choose an exported save", Filter = "Potato save (*.zip)|*.zip" }; if (d.ShowDialog(Win) == true) Try(() => { try { BringSaves(Saves.Open(d.FileName), Path.GetFileName(d.FileName)); } finally { Saves.Tidy(); } }); };
         F<Button>("LogsOpen").Click += delegate { Try(() => Open(App.LogsDir)); };
         F<Button>("LogsZip").Click += delegate { var d = new Microsoft.Win32.SaveFileDialog { Filter = "Zip (*.zip)|*.zip", FileName = "Potato logs " + DateTime.Now.ToString("yyyy-MM-dd HHmm") + ".zip" }; if (d.ShowDialog(Win) == true) Try(() => { Tools.Bundle(d.FileName); Toast("Logs saved. They contain folder names from this PC, so look before you share them."); }); };
         F<RadioButton>("AdvFast").IsChecked = true; foreach (var x in new[] { "AdvFast", "AdvMode" }) F<RadioButton>(x).Checked += delegate { Advanced(); };
@@ -245,6 +247,21 @@ class Launcher
     string Folder(string title, string at) { using (var d = new System.Windows.Forms.FolderBrowserDialog { Description = title, SelectedPath = Directory.Exists(at) ? at : App.Root }) return d.ShowDialog() == System.Windows.Forms.DialogResult.OK ? d.SelectedPath : null; }
 
     // ---- playing ---------------------------------------------------------------
+    /// Loads a settings file, in the mode it was made for if the player wants that.
+    void Bring(string path)
+    {
+        string m = GameSettings.ModeOf(path), at = App.Mode;
+        if (m != null && m != at)
+        {
+            var c = Hardware.Best(); string no = c == null ? null : Hardware.Against(c, m);
+            var a = MessageBox.Show(Win, "These settings were made for the mode " + App.Name(m) + ". You use " + App.Name(at) + " now." + (no == null ? "" : "\n\n" + no) + "\n\nChange to " + App.Name(m) + " as well?\n\nYes: change the mode and load the settings\nNo: load them in " + App.Name(at), "Potato", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, no == null ? MessageBoxResult.Yes : MessageBoxResult.No);
+            if (a == MessageBoxResult.Cancel) return; if (a == MessageBoxResult.Yes) F<RadioButton>("Use" + m).IsChecked = true;
+        }
+        bool more = GameSettings.HasMore(path) && Ask("This file also has settings for the window, the controller and the panels.\n\nTake those too?\n\nYes: everything, best for your own file\nNo: only the picture and game settings, best for a file from someone else");
+        var left = new List<string>(); int n = GameSettings.Import(path, left, more); foreach (var b in binds) b(); Settings(); Refresh();
+        Toast(n == 0 ? "That file has no settings Potato knows, so nothing was changed." : n + " settings loaded for " + App.Name(App.Mode) + ". Your old ones are kept as a backup.");
+        if (left.Count > 0) Warn("Left out, because the game does not take the value in the file: " + string.Join(", ", left) + ".");
+    }
     void PickMode(string m)
     {
         if (!ready || Running || App.Mode == m) return;
@@ -253,6 +270,7 @@ class Launcher
     }
     public string LastSaveText() { var t = Saves.LastSave(App.SavesDir); return t == null ? "No autosave was found, so unsaved progress is lost." : "The last autosave was " + Files.Ago(t.Value) + ". Anything after that is lost."; }
 
+    static Process ShaderMemory() { return Process.Start(new ProcessStartInfo("cmd.exe", "/c \"\"" + App.EngineExe(App.Mode) + "\" nv-profile --mb 1024 --exe " + App.Program + "\"") { UseShellExecute = true, Verb = "runas" }); }
     public void Play(bool backup = true)
     {
         string mode = App.Mode, wrong = Runner.Problem(mode); if (wrong != null) { Warn(wrong); return; }
@@ -265,6 +283,17 @@ class Launcher
         }
         if (parts != null) { Warn("The upscaling files are still being fetched."); return; }
         if (!App.Quiet && !again && !partsAsked && Parts.Missing() != null) { GetParts(true); return; }
+        if (!App.Quiet && !again && Parts.OptiMissing && !GetOpti()) return;
+        if (!App.Quiet && !again && App.Get("potato", "shader_memory", "") != "no")
+        {
+            // NVIDIA's driver ends the game with "device lost" (0x887A0005) once its memory for shaders, 512 MB as delivered, is full.
+            int mb = Tools.ShaderMemory();
+            if (mb > 0 && mb < 1024)
+            {
+                if (Ask("NVIDIA's driver keeps only " + mb + " MB for shaders, and the game can crash when that is full.\n\nSet it to 1024 MB for this game? Windows asks for administrator approval once.")) Try(() => { var p = ShaderMemory(); if (p != null) p.WaitForExit(30000); });
+                else App.Put("potato", "shader_memory", "no");
+            }
+        }
         playAfter = false; long free = Runner.FreeGb(mode); double ram = Native.FreeRam();
         if (!App.Quiet && !again && free < 8 && !Ask("Only " + free + " GB is free on the drive. Below 8 GB the game can stutter or fail to save. Start anyway?")) return;
         if (!App.Quiet && !again && ram < 7 && !Ask("Only " + ram.ToString("0.0", CultureInfo.InvariantCulture) + " GB of memory is free, and the game uses about 10. Closing other programs first avoids stutter.\n\nUsing the most now: " + Tools.Heavy() + ".\n\nStart anyway?")) return;
@@ -283,6 +312,15 @@ class Launcher
         x.Ended += wrong => Win.Dispatcher.BeginInvoke(new Action(() => { parts = null; Status(); if (F<DockPanel>("PageSystem").IsVisible) SystemPage(); if (wrong != null) { partsAsked = false; if (wrong != "") Warn(wrong); return; } if (play) Play(); else Toast("The upscaling files are ready."); }));
         x.Start(); Status();
     }
+    /// OptiScaler is a program of others, switched on in the settings: fetched only after a yes. True: play on without it.
+    bool GetOpti()
+    {
+        if (!Ask("Get OptiScaler " + Parts.OptiVersion + " now?\n\nYou switched it on in the settings. It is a free program by other people (GPL-3.0) that swaps the upscaler while you play: XeSS, FSR or DLSS. Potato gets it from its own page on GitHub, about 70 MB, and checks the file.\n\nIn the game, Insert opens its menu. Do not use it in online games.\n\nNo: play without it, and the setting goes off.")) { App.Config.Set("fast", "LARP_OPTISCALER", "0"); Refresh(); return true; }
+        var x = parts = new Parts { Opti = true }; Warn(null); F<RadioButton>("NavPlay").IsChecked = true;
+        x.Changed += () => Win.Dispatcher.BeginInvoke(new Action(() => { if (parts == x) Status(); }));
+        x.Ended += wrong => Win.Dispatcher.BeginInvoke(new Action(() => { parts = null; Status(); if (!string.IsNullOrEmpty(wrong)) Warn(wrong); else if (wrong == null) Play(); }));
+        x.Start(); Status(); return false;
+    }
     /// Potato stays on the screen until the game shows its own window, so it is clear that something happens.
     /// After a restart the new window is put in front, or the keys and the controller would not reach the game.
     async void StepAside(Runner g, bool front)
@@ -296,11 +334,13 @@ class Launcher
     }
     void Over(string problem)
     {
-        again |= Game != null && Game.Again; Game = null; Try(GameSettings.ApplyPending);
+        bool mods = Game != null && Game.ModsSuspected; again |= Game != null && Game.Again; Game = null; Try(GameSettings.ApplyPending);
         if (again) { Play(false); again = false; if (Game != null) return; }
         if (direct && problem == null) { Win.Close(); return; }
         Status(); Refresh(); Win.Show(); Win.WindowState = WindowState.Normal; Win.Activate(); if (problem == null) return;
-        Warn(problem + " Details are on the Sessions page."); if (!App.Quiet && Ask(problem + "\n\nStart the game again?")) Play(false);
+        Warn(problem + " Details are on the Sessions page."); if (App.Quiet) return;
+        if (!mods) { if (Ask(problem + "\n\nStart the game again?")) Play(false); return; }
+        if (Ask(problem + "\n\nStart the game again without mods, this one time? If it does not crash then, a mod is the cause. Your mods stay installed.")) { Runner.NoMods = true; Play(false); if (Game == null) Runner.NoMods = false; }
     }
     /// Closes the game the normal way and starts it again when asked.
     public void End(bool restart) { if (!Running) return; again = restart; App.Log(restart ? "restart asked" : "quit asked"); var g = Game; if (!g.Close()) { g.Kill(); return; }
@@ -336,7 +376,7 @@ class Launcher
         Seg("SegLook", look, new[] { "faster", "card", "sharper" }, new[] { "Faster", "Balanced", "Sharper" }, v => { if (v == look || !Closed()) return; if (look == null && !Ask("This replaces your own picture settings. They are kept in a backup file, which Settings can load again.")) return; GameSettings.Restore(v == "card" ? null : v); Toast("The picture settings were changed."); });
         Seg("SegTimes", t, new[] { "off", "2x", "3x", "4x" }, new[] { "Off", "2x", "3x", "4x" }, v => { GameSettings.Set(times, v, Running); if (Running) Toast("Used after a restart."); });
         Seg("SegMaker", m, new[] { "xess", "fsr", "dlss" }, new[] { "XeSS", "FSR", "DLSS" }, v => { GameSettings.Set(maker, v, Running); if (Running) Toast("Used after a restart."); });
-        F<TextBlock>("PictureNote").Text = (look == null ? "These are your own settings. " : "") + (t == "off" ? "Only the pictures the game draws are shown." : m == "xess" ? "XeSS moves smoothest. It costs a few frames more than FSR." : m == "fsr" ? (t == "2x" ? "FSR is the lightest and runs on every card." : "FSR makes one picture, so it runs at 2x.") : m == "dlss" ? (c != null && Regex.IsMatch(c.Name, @"RTX [45]\d\d\d") ? "DLSS runs on your card." : "DLSS frame generation needs an RTX 40 or newer card.") : "");
+        F<TextBlock>("PictureNote").Text = (look == null ? "These are your own settings. " : "") + (t == "off" ? "Only the pictures the game draws are shown." : m == "xess" ? "XeSS moves smoothest. It costs a few frames more than FSR." : m == "fsr" ? (t == "2x" ? "FSR is the lightest and runs on every card." : "FSR makes one picture, so it runs at 2x.") : m == "dlss" ? (c != null && Regex.IsMatch(c.Name, @"RTX [45]\d\d\d") ? "DLSS runs on your card." : "DLSS frame generation needs an RTX 40 or newer card. On yours, FSR takes its place.") : "");
     }
     async void Refresh()
     {
@@ -364,17 +404,20 @@ class Launcher
     void Keys()
     {
         string path = App.KeysFile(App.Mode);
-        F<TextBlock>("KeysNote").Text = !File.Exists(path) ? "The key file is missing: " + path : "Separate several keys with a comma. F9 and F10 belong to Potato.";
+        F<TextBlock>("KeysNote").Text = !File.Exists(path) ? "The key file is missing: " + path : "The mouse turns the camera as soon as you move it. The left button shoots, the right one aims. Separate several keys with a comma; F9 and F10 belong to Potato. Set the layout to classic for the standard keys.";
         if (!File.Exists(path)) { F<ListBox>("KeyRows").ItemsSource = null; return; }
-        var f = IniFile.Load(path, false); F<ListBox>("KeyRows").ItemsSource = f.Items(null).Select(kv => new Pair { Label = Words(kv.Key), Value = kv.Value, Changed = x => Try(() => { f.Set(null, kv.Key, x, true); f.Save(); }) }).ToList();
+        var f = IniFile.Load(path, false); F<ListBox>("KeyRows").ItemsSource = f.Items(null).Select(kv => new Pair { Label = KeyWords(kv.Key), Value = kv.Value, Changed = x => Try(() => { f.Set(null, kv.Key, x, true); f.Save(); }) }).ToList();
     }
+    /// The file names keys after the engine's old layout ("sprint" is the button that jumps): said here as what they do.
+    static readonly Dictionary<string, string> keyWords = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "profile", "Layout" }, { "move_up", "Forward (accelerate)" }, { "move_down", "Back (brake, reverse)" }, { "move_left", "Left" }, { "move_right", "Right" }, { "walk", "Walk slowly (hold)" }, { "sprint", "Jump, climb" }, { "jump", "Reload, melee" }, { "crouch", "Sprint" }, { "reload", "Crouch" }, { "enter_vehicle", "Interact, enter or leave a vehicle" }, { "interact", "Detonate, partner menu (one more key)" }, { "weapon_wheel", "Weapons (hold), put away (tap)" }, { "cover", "Cover" }, { "look_behind", "Look behind" }, { "focus", "Special ability" }, { "confirm", "Confirm in menus" }, { "cancel", "Back in menus" }, { "view", "Map" }, { "menu", "Pause menu" }, { "pause", "Pause menu (one more key)" }, { "map", "Pause menu (a third key)" }, { "dpad_up", "Phone" }, { "dpad_down", "Radar, quick navigation (hold)" }, { "dpad_left", "Radio on foot" }, { "dpad_right", "Detonate, partner menu (hold)" }, { "aim_key", "Aim (beside the right mouse button)" }, { "shoot_key", "Shoot (beside the left mouse button)" }, { "handbrake", "Handbrake" }, { "right_stick_mouse", "Mouse as the right stick (hold)" }, { "horn", "Horn" }, { "radio_wheel", "Radio and vehicle menu" }, { "headlights", "Headlights" }, { "first_person_view", "First-person view" }, { "left_stick_drag", "Puzzles: left stick (hold, move the mouse)" }, { "right_stick_drag", "Puzzles: right stick (hold, move the mouse)" }, { "flight_throttle_up", "Aircraft: faster, climb" }, { "flight_throttle_down", "Aircraft: slower, descend" }, { "flight_yaw_left", "Aircraft: turn left" }, { "flight_yaw_right", "Aircraft: turn right" }, { "flight_pitch_down", "Aircraft: nose down" }, { "flight_pitch_up", "Aircraft: nose up" }, { "flight_roll_left", "Aircraft: roll left" }, { "flight_roll_right", "Aircraft: roll right" }, { "flight_fire", "Aircraft: fire" }, { "flight_gear", "Aircraft: landing gear" }, { "lmb_melee", "Left mouse button punches when unarmed" }, { "keyboard_driving", "Drive with the move keys" }, { "sensitivity", "Mouse sensitivity" }, { "invert_y", "Turn the mouse upside down" }, { "wheel_invert", "Turn the scroll wheel round" }, { "vehicle_auto_center", "Camera turns back behind the vehicle" }, { "enabled", "Keyboard and mouse on" } };
+    static string KeyWords(string k) { string w; return keyWords.TryGetValue(k, out w) ? w : Words(k); }
     static string Words(string k) { k = Regex.Replace(k.Replace('_', ' '), "(?<=[a-z])(?=[A-Z])", " ").ToLowerInvariant(); return char.ToUpperInvariant(k[0]) + k.Substring(1); }
 
     string ModsDir { get { string p = App.Get("potato", "mods_folder", ""); if (p == "") p = App.Get("potato", "mods_last", ""); if (p == "") p = "mods"; return App.Full(p); } }
     void ModsSwitch(bool on) { string p = ModsDir; Directory.CreateDirectory(p); App.Config.Set("potato", "mods_last", p); App.Put("potato", "mods_folder", on ? p : ""); if (F<DockPanel>("PageMods").IsVisible) Mods(); }
     void Mods()
     {
-        foreach (var b in binds) b(); string dir = ModsDir; F<TextBox>("ModsPath").Text = dir; var list = F<StackPanel>("ModList"); list.Children.Clear();
+        foreach (var b in binds) b(); string dir = ModsDir; F<TextBox>("ModsPath").Text = App.Shown(dir); var list = F<StackPanel>("ModList"); list.Children.Clear();
         Func<string, bool> mod = f => Regex.IsMatch(f, @"\.(asi|dll)(\.off)?$", RegexOptions.IgnoreCase); var files = Directory.Exists(dir) ? Directory.GetFiles(dir).Where(mod).ToList() : new List<string>();
         F<TextBlock>("ModsNote").Text = files.Count == 0 ? "No mods in this folder. Put .asi or .dll files there." : "A mod that is off gets \".off\" added to its file name.";
         foreach (var f in files)
@@ -387,7 +430,7 @@ class Launcher
 
     void BringSaves(string from, string name)
     {
-        if (!Closed()) return; if (!Saves.Any(from)) { Toast("There are no saves in that folder."); return; }
+        if (!Closed()) return; if (from == null || !Saves.Any(from)) { Toast("There are no saves of this game in that folder."); return; }
         var theirs = Saves.LastSave(from); var ours = Saves.LastSave(App.SavesDir);
         if (Ask("Replace Potato's saves with the ones from " + name + "?\n\nThose were last saved " + (theirs == null ? "at an unknown time" : Files.Ago(theirs.Value)) + ". Potato's were last saved " + (ours == null ? "never" : Files.Ago(ours.Value)) + ".\n\nPotato's current saves are backed up first.")) Try(() => { Saves.Replace(from); SavesPage(); Toast("Saves replaced."); });
     }
@@ -453,7 +496,7 @@ class Launcher
         using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\GraphicsDrivers")) { bool on = k != null && Convert.ToInt32(k.GetValue("HwSchMode", 0)) == 2; add("Hardware-accelerated GPU scheduling", on ? "On." : "Off. Frame generation works better with it on. Windows has to restart after a change.", on, on ? null : "Open Windows settings", () => Process.Start("ms-settings:display-advancedgraphics")); }
         bool pref; using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences")) pref = k != null && (k.GetValue(App.EngineExe(App.Mode)) as string ?? "").Contains("GpuPreference=2");
         add("Graphics card choice", pref ? "Windows always runs the game on the fast card." : "Windows decides which graphics card to use.", pref, pref ? null : "Always use the fast card", () => { using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences")) k.SetValue(App.EngineExe(App.Mode), "GpuPreference=2;"); SystemPage(); });
-        if (c != null) add("NVIDIA shader memory", "Raising this can help when the game stops with a \"device lost\" error. Needs administrator approval.", true, "Set to 1 GB", () => Try(() => { string exe = App.EngineExe(App.Mode); Process.Start(new ProcessStartInfo("cmd.exe", "/c \"\"" + exe + "\" nv-profile --mb 1024 --exe " + App.Program + "\"") { UseShellExecute = true, Verb = "runas" }); }));
+        if (c != null) add("NVIDIA shader memory", "Raising this can help when the game stops with a \"device lost\" error. Needs administrator approval.", true, "Set to 1 GB", () => Try(() => ShaderMemory()));
     }
     void FitCard(Card c)
     {
@@ -465,9 +508,9 @@ class Launcher
     void Setup()
     {
         var p = F<StackPanel>("SetupList"); p.Children.Clear();
-        p.Children.Add(Line("Game folder", App.GameDir, File.Exists(App.GameExe) ? "Sprout" : "Beet", "Change", () => { var d = Folder("Choose the folder with game_scarlett_master.exe", App.GameDir); if (d == null) return; if (!File.Exists(Path.Combine(d, "game_scarlett_master.exe"))) { Toast("game_scarlett_master.exe is not in that folder."); return; } App.Put("potato", "game_folder", d); Setup(); Status(); }));
+        p.Children.Add(Line("Game folder", App.Shown(App.GameDir), File.Exists(App.GameExe) ? "Sprout" : "Beet", "Change", () => { var d = Folder("Choose the folder with game_scarlett_master.exe", App.GameDir); if (d == null) return; if (!File.Exists(Path.Combine(d, "game_scarlett_master.exe"))) { Toast("game_scarlett_master.exe is not in that folder."); return; } App.Put("potato", "game_folder", d); Setup(); Status(); }));
         Pick(p, "Console mode", "Series S is made for less memory. Series X needs far more than 4 GB.", "game", "console", new[] { "series-s", "series-x" }, new[] { "Series S", "Series X" });
-        Pick(p, "Memory for streaming", "3072 is the lowest that kept autosave, the phone and the map working on a 4 GB card.", "fast", "stream_budget", new[] { "3072", "3584", "4096", "auto" }, new[] { "3072 MB", "3584 MB", "4096 MB", "Automatic" });
+        Pick(p, "Memory for streaming", "3072 is the lowest that kept autosave, the phone and the map working on a 4 GB card. When the game runs out it gets more for a while by itself.", "fast", "stream_budget", new[] { "3072", "3584", "4096", "auto" }, new[] { "3072 MB", "3584 MB", "4096 MB", "Automatic" });
         Pick(p, "Video memory limit", "The most video memory the game may use. Automatic takes what Windows allows, which is best for most cards. Lower it when you record or stream at the same time.", "game", "card_limit", new[] { "auto", "2816", "3072", "4096", "5120", "6144", "7168", "8192", "10240", "12288" }, new[] { "Automatic", "2816 MB", "3072 MB", "4096 MB", "5120 MB", "6144 MB", "7168 MB", "8192 MB", "10240 MB", "12288 MB" });
         Pick(p, "Save backups to keep", "One is made every time the game starts.", "potato", "save_backups", new[] { "3", "5", "10", "20" }, new[] { "3", "5", "10", "20" });
         Pick(p, "Keep the frame rate up", "When the game itself falls below this, far and small things, grass and passers-by are thinned until the scene is light again. What is near stays as it is. Automatic uses the number that suits the mode.", "game", "keep_fps", new[] { "auto", "0", "15", "18", "22", "25", "30" }, new[] { "Automatic", "Off", "15 fps", "18 fps", "22 fps", "25 fps", "30 fps" });

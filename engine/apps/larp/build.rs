@@ -192,6 +192,12 @@ fn traces(source: &Path) -> bool {
     source.with_extension("views").is_file()
 }
 
+/// Whether a replacement is another program in the folder without rays: it traces, or it asks for `POTATO_NO_RAYS`
+/// (the two that write the bounced light, which add soft light indoors there).
+fn differs_without_rays(source: &Path) -> bool {
+    traces(source) || std::fs::read_to_string(source).is_ok_and(|text| text.contains("POTATO_NO_RAYS"))
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -460,8 +466,8 @@ fn replacements() {
         .chain((needs_nvidia_od && uses_layout).then(|| {
             (out.join("nvidia-od").join("heap-2097152"), Some(2_097_152), "-Od", false)
         }))
-        .chain(traces(path).then(|| (out.with_file_name(NO_RAYS), uses_layout.then_some(1_000_000), "-O3", false)))
-        .chain((traces(path) && uses_layout).then(|| (out.with_file_name(NO_RAYS).join("heap-2097152"), Some(2_097_152), "-O3", false)))
+        .chain(differs_without_rays(path).then(|| (out.with_file_name(NO_RAYS), uses_layout.then_some(1_000_000), "-O3", false)))
+        .chain((differs_without_rays(path) && uses_layout).then(|| (out.with_file_name(NO_RAYS).join("heap-2097152"), Some(2_097_152), "-O3", false)))
         .chain(uses_rt_counts.then(|| (counted.clone(), uses_layout.then_some(1_000_000), "-O3", true)))
         .chain((uses_rt_counts && uses_layout).then(|| (counted.join("heap-2097152"), Some(2_097_152), "-O3", true)))
         .collect();
@@ -508,7 +514,7 @@ fn replacements() {
             let stem = name.rsplit_once('.').map_or(name, |n| n.0);
             let kind = name.rsplit('.').next().unwrap_or_default();
             // The views name structures, which nothing reads there.
-            if kind == "views" || kind == "dxil" && traces(&sources.join(format!("{stem}.hlsl"))) || modified(&to.join(name)) >= modified(&from) {
+            if kind == "views" || kind == "dxil" && differs_without_rays(&sources.join(format!("{stem}.hlsl"))) || modified(&to.join(name)) >= modified(&from) {
                 continue;
             }
             std::fs::create_dir_all(&to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));

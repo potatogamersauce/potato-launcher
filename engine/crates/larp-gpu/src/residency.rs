@@ -7,22 +7,24 @@
 //! streamed textures or system-memory staging buffers, causing eviction stalls
 //! when hot frame resources are paged out across PCIe.
 //!
-//! This module assigns a four-tier priority hierarchy strictly within D3D12's
+//! This module assigns a three-tier priority hierarchy strictly within D3D12's
 //! guaranteed non-privileged range (`LOW`..=`HIGH`; `MAXIMUM` is avoided per
 //! Microsoft's D3D12 guidance because it is not guaranteed on all systems):
 //!
 //! - [`Priority::Critical`] (`D3D12_RESIDENCY_PRIORITY_HIGH`, `0xA001_0000`):
-//!   committed render targets, depth-stencil textures (and depth twins on a card
-//!   of more than 4 GB), frame generation and sharpening surfaces, and card-local
-//!   buffer heaps (`heaps::Kind::Card`).
-//! - [`Priority::Elevated`] (`0x9000_0000`, midpoint between `NORMAL` and `HIGH`):
-//!   committed unordered-access textures, shader-writable card buffers, and
-//!   CPU-visible VRAM (`GPU_UPLOAD` / NVAPI CVV) allocations.
+//!   whatever the card or the CPU writes in the card's memory: render targets,
+//!   depth-stencil textures and their twins in use, unordered-access textures
+//!   and buffers, frame generation and sharpening surfaces, ray-tracing
+//!   buffers, card-local buffer heaps (`heaps::Kind::Card`) and CPU-visible
+//!   VRAM (`GPU_UPLOAD` / NVAPI CVV). Up to 5.0.4 the unordered-access ones
+//!   ranked between these and `NORMAL`: on a card of 4 GB past its budget a
+//!   few that every frame writes ended up in the PC's memory, and one step
+//!   over the bus (`c519f7a7946e3702`, light probes) took 57 ms of each frame
+//!   of a mission.
 //! - *(Untouched WDDM default `NORMAL`, `0x7800_0000`)*: read-only streamed and
 //!   sampled textures, so WDDM trims cold streamed textures before hot targets.
 //! - [`Priority::Low`] (`D3D12_RESIDENCY_PRIORITY_LOW`, `0x5000_0000`):
-//!   system-memory upload, read-back, and shared staging heaps/buffers; on a
-//!   card of 4 GB the depth twins too ([`for_twins`]).
+//!   system-memory upload, read-back, and shared staging heaps/buffers.
 //!
 //! Note: D3D12 requires `SetResidencyPriority` to be called on committed
 //! resources or on the owning `ID3D12Heap` (never on placed resources).
@@ -40,19 +42,11 @@ use windows::Win32::Graphics::Direct3D12::{
 };
 use windows::core::Interface;
 
-/// Midpoint between `D3D12_RESIDENCY_PRIORITY_NORMAL` (`0x7800_0000`) and
-/// `D3D12_RESIDENCY_PRIORITY_HIGH` (`0xA001_0000`).
-const PRIORITY_ELEVATED: D3D12_RESIDENCY_PRIORITY = D3D12_RESIDENCY_PRIORITY(0x9000_0000_u32 as i32);
-
 /// Residency tier for a committed resource or `ID3D12Heap`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Priority {
-    /// Render targets, depth-stencil buffers, frame-gen/sharpening surfaces,
-    /// and card-local buffer heaps (`D3D12_RESIDENCY_PRIORITY_HIGH`).
+    /// Whatever the card or the CPU writes in the card's memory (`D3D12_RESIDENCY_PRIORITY_HIGH`).
     Critical,
-    /// Shader-writable UAV textures, card UAV buffers, and CPU-visible VRAM
-    /// buffers (strictly above WDDM `NORMAL`, below `Critical`).
-    Elevated,
     /// System-memory upload, read-back, and shared staging allocations
     /// (`D3D12_RESIDENCY_PRIORITY_LOW`).
     Low,
@@ -63,7 +57,6 @@ impl Priority {
     pub(crate) const fn raw(self) -> D3D12_RESIDENCY_PRIORITY {
         match self {
             Self::Critical => D3D12_RESIDENCY_PRIORITY_HIGH,
-            Self::Elevated => PRIORITY_ELEVATED,
             Self::Low => D3D12_RESIDENCY_PRIORITY_LOW,
         }
     }
@@ -72,14 +65,13 @@ impl Priority {
     const fn bucket(self) -> usize {
         match self {
             Self::Critical => 0,
-            Self::Elevated => 1,
-            Self::Low => 2,
+            Self::Low => 1,
         }
     }
 }
 
-/// Applied residency priority calls by tier (`[Critical, Elevated, Low]`) plus failures.
-static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// Applied residency priority calls by tier (`[Critical, Low]`) plus failures.
+static COUNTS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// Cleared once if the runtime reports `ID3D12Device1` / `SetResidencyPriority` unsupported.
 static SUPPORTED: AtomicBool = AtomicBool::new(true);
@@ -119,35 +111,114 @@ pub(crate) const fn for_texture_flags(flags: u32) -> Option<Priority> {
     const ALLOW_RENDER_TARGET: u32 = 1;
     const ALLOW_DEPTH_STENCIL: u32 = 2;
     const ALLOW_UNORDERED_ACCESS: u32 = 4;
-    if flags & (ALLOW_RENDER_TARGET | ALLOW_DEPTH_STENCIL) != 0 {
+    if flags & (ALLOW_RENDER_TARGET | ALLOW_DEPTH_STENCIL | ALLOW_UNORDERED_ACCESS) != 0 {
         Some(Priority::Critical)
-    } else if flags & ALLOW_UNORDERED_ACCESS != 0 {
-        Some(Priority::Elevated)
     } else {
         None
     }
 }
 
-/// The tier of the colour twins of depth textures (`crate::resource::Twin`).
-///
-/// The title's shadow maps have one each, 312 of them taking 169 MB in Vice
-/// City, of which a frame uses about eleven (2026-12-24, RTX 3050 laptop).
-/// On a card of 4 GB that the city overfills, as [`Priority::Critical`] they
-/// kept their place while the textures in view were moved to the PC's memory:
-/// there they are the first to go. One that is used while it is away works
-/// from there, a few hundred KB over the bus.
-/// `LARP_TWINS_LOW=0` or `1` says it for the run, whatever the card.
-pub(crate) fn for_twins() -> Priority {
-    static LOW: OnceLock<bool> = OnceLock::new();
-    let low = *LOW.get_or_init(|| match std::env::var("LARP_TWINS_LOW").as_deref().map(str::trim) {
-        Ok("0") => false,
-        Ok("1") => true,
-        _ => {
-            let card = crate::cardmem::dedicated_memory_bytes();
-            card > 0 && card < crate::cardmem::CARD_4GB_UNDER
+// The colour twins of depth textures (`crate::resource::Twin`).
+//
+// The title keeps some 310 cached shadow maps, each with a twin as big as
+// itself (160 MB together), and a frame uses about twenty of the twins. On a
+// card of 4 GB that is past its budget they are what should leave first, but
+// only the resting ones: from 2026-12-24 to 5.0.4 all of them were
+// [`Priority::Low`], and once the system had moved the few the title writes
+// every frame to the PC's memory (as it did when the map was opened or a
+// mission began), compute program `ec982aaadc623a49` took 43 ms of every
+// frame over the bus: 19 frames a second became 11 for the rest of the run
+// (2026-12-26, RTX 3050 laptop).
+//
+// So a twin is [`Priority::Critical`] from its use on, and [`Priority::Low`]
+// once no barrier has named it for [`TWIN_REST`] frames. One used again after
+// a rest is evicted and made resident at once, which is what brings it back
+// to the card: raising the priority alone need not.
+
+/// Frames without a use after which a twin rests.
+const TWIN_REST: u64 = 600;
+
+/// The title's frame, as [`frame_tick`] last had it.
+static FRAME: AtomicU64 = AtomicU64::new(0);
+
+/// Twins that went to rest, and that came back from it, since the start.
+static RESTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Whether twins rest (`LARP_TWINS_REST=0`: never, for measuring).
+fn twins_rest() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| enabled() && std::env::var("LARP_TWINS_REST").map_or(true, |v| v.trim() != "0"))
+}
+
+/// When a twin was last used, and whether it rests.
+#[derive(Debug)]
+pub(crate) struct Rest(std::sync::Mutex<(u64, bool)>);
+
+impl Default for Rest {
+    /// In use as of now: a twin is made for a barrier that names it.
+    fn default() -> Self {
+        Self(std::sync::Mutex::new((FRAME.load(Ordering::Relaxed), false)))
+    }
+}
+
+impl Rest {
+    /// A use is about to be recorded: `wake` brings the textures back if the
+    /// twin rested. Whoever records another use in the meantime waits for it,
+    /// so no list with the twin is submitted while it is not resident.
+    pub(crate) fn used(&self, wake: impl FnOnce()) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.0 = FRAME.load(Ordering::Relaxed);
+        if g.1 {
+            wake();
+            g.1 = false;
+            RESTS[1].fetch_add(1, Ordering::Relaxed);
         }
-    });
-    if low { Priority::Low } else { Priority::Critical }
+    }
+
+    /// Puts the twin to rest with `lower` if it has gone unused long enough.
+    pub(crate) fn rest(&self, lower: impl FnOnce()) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.1 && FRAME.load(Ordering::Relaxed).saturating_sub(g.0) >= TWIN_REST {
+            lower();
+            g.1 = true;
+            RESTS[0].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The title's frame `frame` begins: every so often, twins long unused rest.
+pub(crate) fn frame_tick(frame: u64) {
+    FRAME.store(frame, Ordering::Relaxed);
+    if frame % 120 == 0 && twins_rest() {
+        crate::resource::rest_twins();
+    }
+}
+
+/// Twins that went to rest and that came back, since the start.
+pub(crate) fn rests() -> [u64; 2] {
+    [0, 1].map(|i| RESTS[i].load(Ordering::Relaxed))
+}
+
+/// Brings textures that rested (unused by the card for [`TWIN_REST`] frames)
+/// back to the card, whole when this returns.
+pub(crate) fn wake(device: &ID3D12Device, resources: &[&ID3D12Resource]) {
+    let objects: Vec<Option<ID3D12Pageable>> = resources.iter().map(|r| r.cast::<ID3D12Pageable>().ok()).collect();
+    for r in resources {
+        set_resource(device, r, Priority::Critical);
+    }
+    if objects.iter().any(Option::is_none) {
+        return;
+    }
+    // SAFETY: live pageables of the device, resident since they were made and
+    // named by no list the card has yet to finish; made resident again before
+    // any list that names them can be submitted (`Rest::used`).
+    unsafe {
+        if device.Evict(&objects).is_ok()
+            && let Err(e) = device.MakeResident(&objects)
+        {
+            tracing::error!(error = %e, "residency: a depth twin could not be made resident again");
+        }
+    }
 }
 
 /// Sets the WDDM residency priority of a **committed** `ID3D12Resource`.
@@ -195,7 +266,7 @@ fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Prio
             }
         }
         Err(e) => {
-            COUNTS[3].fetch_add(1, Ordering::Relaxed);
+            COUNTS[2].fetch_add(1, Ordering::Relaxed);
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
                 tracing::debug!(error = %e, ?priority, "residency: SetResidencyPriority failed (said once)");
@@ -205,12 +276,11 @@ fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Prio
 }
 
 #[cfg(test)]
-pub(crate) fn counts() -> [u64; 4] {
+pub(crate) fn counts() -> [u64; 3] {
     [
         COUNTS[0].load(Ordering::Relaxed),
         COUNTS[1].load(Ordering::Relaxed),
         COUNTS[2].load(Ordering::Relaxed),
-        COUNTS[3].load(Ordering::Relaxed),
     ]
 }
 
@@ -249,7 +319,6 @@ mod tests {
         let min = D3D12_RESIDENCY_PRIORITY_MINIMUM.0 as u32;
         let low = Priority::Low.raw().0 as u32;
         let normal = D3D12_RESIDENCY_PRIORITY_NORMAL.0 as u32;
-        let elevated = Priority::Elevated.raw().0 as u32;
         let critical = Priority::Critical.raw().0 as u32;
         let max = D3D12_RESIDENCY_PRIORITY_MAXIMUM.0 as u32;
 
@@ -257,9 +326,30 @@ mod tests {
         assert_eq!(critical, D3D12_RESIDENCY_PRIORITY_HIGH.0 as u32);
         assert!(min < low);
         assert!(low < normal);
-        assert!(normal < elevated);
-        assert!(elevated < critical);
+        assert!(normal < critical);
         assert!(critical < max);
+    }
+
+    #[test]
+    fn a_twin_rests_once_unused_and_wakes_at_its_next_use() {
+        use std::cell::Cell;
+        use std::sync::atomic::Ordering::Relaxed;
+        super::FRAME.store(1000, Relaxed);
+        let rest = super::Rest::default();
+        let [lowered, woken] = [Cell::new(0), Cell::new(0)];
+        let lower = || rest.rest(|| lowered.set(lowered.get() + 1));
+        let using = || rest.used(|| woken.set(woken.get() + 1));
+        lower();
+        using();
+        assert_eq!([lowered.get(), woken.get()], [0, 0], "just made: in use");
+        super::FRAME.store(1000 + super::TWIN_REST, Relaxed);
+        lower();
+        lower();
+        assert_eq!([lowered.get(), woken.get()], [1, 0], "put to rest once");
+        using();
+        using();
+        lower();
+        assert_eq!([lowered.get(), woken.get()], [1, 1], "woken once, then in use");
     }
 
     #[test]
@@ -273,8 +363,8 @@ mod tests {
         assert_eq!(for_texture_flags(0x2), Some(Priority::Critical));
         assert_eq!(for_texture_flags(0x1 | 0x4), Some(Priority::Critical));
         assert_eq!(for_texture_flags(0x2 | 0x4), Some(Priority::Critical));
-        // Compute UAV-only texture -> Elevated.
-        assert_eq!(for_texture_flags(0x4), Some(Priority::Elevated));
+        // Compute UAV-only texture -> Critical.
+        assert_eq!(for_texture_flags(0x4), Some(Priority::Critical));
     }
 
     #[test]
@@ -288,7 +378,7 @@ mod tests {
 
         let before = counts();
 
-        // 1. Committed DEFAULT UAV buffer -> Elevated.
+        // 1. Committed DEFAULT UAV buffer -> Critical.
         let default_heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
         let uav_desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -314,7 +404,7 @@ mod tests {
             )
         }
         .expect("CreateCommittedResource (default) failed");
-        set_resource(&device, uav_buf.as_ref().unwrap(), Priority::Elevated);
+        set_resource(&device, uav_buf.as_ref().unwrap(), Priority::Critical);
 
         // 2. Committed UPLOAD buffer -> Low.
         let upload_heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() };
@@ -347,9 +437,8 @@ mod tests {
         set_heap(&device, card_heap.as_ref().unwrap(), Priority::Critical);
 
         let after = counts();
-        assert_eq!(after[0] - before[0], 1, "Critical heap priority should succeed");
-        assert_eq!(after[1] - before[1], 1, "Elevated resource priority should succeed");
-        assert_eq!(after[2] - before[2], 1, "Low resource priority should succeed");
-        assert_eq!(after[3] - before[3], 0, "no SetResidencyPriority errors expected");
+        assert_eq!(after[0] - before[0], 2, "Critical resource and heap priority should succeed");
+        assert_eq!(after[1] - before[1], 1, "Low resource priority should succeed");
+        assert_eq!(after[2] - before[2], 0, "no SetResidencyPriority errors expected");
     }
 }

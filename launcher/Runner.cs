@@ -16,13 +16,17 @@ class Runner
     /// The game's own menu writes this file when Restart was chosen there.
     static string AgainFile { get { return Path.Combine(App.LogsDir, "restart.txt"); } }
     public bool Again;
+    /// One start without mods, asked for after a crash; the setting stays as it is.
+    public static bool NoMods;
+    /// The crash may be a mod's doing: a start without them tells.
+    public bool ModsSuspected;
     public string Mode, LogPath; public LogReader Live; public DateTime Began; public int ProcessId; public uint ExitCode;
     public event Action<Runner, string> Ended; // text is set when something went wrong
 
     /// Everything that has to be right before a start. Returns the problem, or null.
     public static string Problem(string mode)
     {
-        if (!File.Exists(App.GameExe)) return "The game was not found in:\n" + App.GameDir + "\n\nChoose the game folder in Setup.";
+        if (!File.Exists(App.GameExe)) return "The game was not found in:\n" + App.Shown(App.GameDir) + "\n\nChoose the game folder in Setup.";
         string home = App.RunDir(mode);
         foreach (var need in new[] { App.EngineExe(mode), Path.Combine(home, @"D3D12\D3D12Core.dll"), App.ShaderDir(mode) })
             if (!File.Exists(need) && !Directory.Exists(need)) return "A Potato file is missing:\n" + need;
@@ -59,12 +63,12 @@ class Runner
         if (File.Exists(Path.Combine(home, "SDL3.dll"))) env["LARP_SDL_PATH"] = home;
 
         string mods = App.Get("potato", "mods_folder", "");
-        if (mods == "") env["LARP_NO_MODS"] = "1"; else env["LARP_MODS_DIR"] = App.Full(mods);
+        if (mods == "" || NoMods) env["LARP_NO_MODS"] = "1"; else env["LARP_MODS_DIR"] = App.Full(mods);
         var owned = App.AddOns.Where(a => App.Get("potato", a.Key, "1") == "1").Select(a => a.Value).ToArray(); if (owned.Length > 0) env["LARP_OWNED"] = string.Join(",", owned);
         string keys = App.KeysFile(mode); if (File.Exists(keys)) env["LARP_CONTROLS_INI"] = keys;
-        if (mode == "performance") env["LARP_RT_OFF"] = "1";
+        if (App.NoRays(mode)) env["LARP_RT_OFF"] = "1"; // SoftwareRTMode
         // Below this many frames a second far and small things are thinned until the scene is light again.
-        string floor = App.Get("game", "keep_fps", "auto"); env["LARP_FLOOR_FPS"] = floor != "auto" ? floor : mode == "high" ? "22" : mode == "ultra" ? "28" : "18";
+        string floor = App.Get("game", "keep_fps", "auto"); env["LARP_FLOOR_FPS"] = floor != "auto" ? floor : mode == "high" ? "22" : mode == "ultra" ? "28" : mode == "performance" ? "20" : "18";
         env["LARP_RESTART_FILE"] = AgainFile; env["LARP_ONLY_DRAWN"] = "1";
 
         // XeSS frame generation is chosen before the engine reads settings.ini.
@@ -74,6 +78,7 @@ class Runner
         env["LARP_REFLEX_WITH_XEFG"] = "1";
         foreach (var kv in App.Config.Items("fast").Concat(App.Config.Items(mode)))
             if (Regex.IsMatch(kv.Key, "^(LARP|MIMALLOC)_")) { if (kv.Value == "") env.Remove(kv.Key); else env[kv.Key] = kv.Value; }
+        env.Remove("LARP_TWINS_LOW"); // a setting until 5.0.4: it halved the frame rate on 4 GB cards once the map had been open
         return env;
     }
 
@@ -95,8 +100,80 @@ class Runner
             try { if (File.Exists(AgainFile)) { Again = true; File.Delete(AgainFile); App.Log("restart asked in the game's menu"); } } catch (IOException) { }
             string wrong = ExitCode == 0 || Killed || Again ? null : ran.TotalSeconds < 120
                 ? "The game closed while it was starting (code 0x" + ExitCode.ToString("X8") + ")." : "The game stopped by itself (code 0x" + ExitCode.ToString("X8") + "). Your last autosave is kept.";
+            if (wrong != null && (ExitCode >= 0xC0000000 || ExitCode == Stopped) && ExitCode != uint.MaxValue)
+            {
+                bool mods = !NoMods && App.Get("potato", "mods_folder", "") != ""; string mod = null, where = FaultIn(ProcessId, Began), own = LastFault(LogPath, ExitCode, out mod); where = where ?? own;
+                App.Log("stopped in " + (where ?? "an unknown file (no record)") + (mod == null ? "" : ", mod " + mod) + ", mods " + (mods ? "on" : "off"));
+                if (where != null) wrong += " It happened in " + where + (where.StartsWith("nvwgf2um", StringComparison.OrdinalIgnoreCase) ? ", which is NVIDIA's driver." : ".");
+                if (ExitCode == Stopped) wrong += " The game stopped itself because something in it was not as it expects.";
+                bool shortOf = ExitCode == Stopped && mod == null && RefusedLately(LogPath);
+                if (shortOf) wrong += " Shortly before, it had run out of its memory for streaming. A higher \"Memory for streaming\" in Settings can help.";
+                ModsSuspected = mods && !shortOf && (mod != null || ExitCode == Stopped);
+                if (ModsSuspected) wrong += mod != null ? " The mod " + mod + " was part of it." : " Mods that change the game while it runs can cause this.";
+            }
+            NoMods = false;
             var e = Ended; if (e != null) e(this, wrong);
         }) { IsBackground = true, Name = "game" }.Start();
+    }
+    /// The file a crash happened in, from the record Windows makes of it (Application log, event 1000), or null. The code alone
+    /// does not tell a driver from a mod. The record comes a moment after the end.
+    public static string FaultIn(int id, DateTime since)
+    {
+        string q = "*[System[Provider[@Name='Application Error'] and EventID=1000 and TimeCreated[@SystemTime>='" + since.ToString("yyyy-MM-ddTHH:mm:ss.000Z") + "']]]";
+        for (int i = 0; i < 6; i++)
+        {
+            try
+            {
+                using (var r = new System.Diagnostics.Eventing.Reader.EventLogReader(new System.Diagnostics.Eventing.Reader.EventLogQuery("Application", System.Diagnostics.Eventing.Reader.PathType.LogName, q) { ReverseDirection = true }))
+                    for (var x = r.ReadEvent(); x != null; x = r.ReadEvent()) using (x)
+                    {
+                        // 3 = the file, 7 = where in it, 8 = the process: a number, or hexadecimal text in older versions of Windows.
+                        var v = x.Properties.Select(y => Convert.ToString(y.Value)).ToArray(); if (v.Length < 9) continue;
+                        if (v[8] == id.ToString() && !(x.Properties[8].Value is string) || v[8].Equals("0x" + id.ToString("x"), StringComparison.OrdinalIgnoreCase)) return v[3] + " (" + v[7].TrimStart('0') + ")";
+                    }
+            }
+            catch (Exception) { return null; }
+            Thread.Sleep(500);
+        }
+        return null;
+    }
+    /// The code of a program that stopped itself at a check of its own.
+    const uint Stopped = 0x80000003;
+    /// Whether the title was refused streamed memory in the last minutes of a run: it can stop itself when it gets none.
+    public static bool RefusedLately(string log)
+    {
+        DateTime last = DateTime.MinValue, refused = DateTime.MinValue;
+        try
+        {
+            using (var f = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var r = new StreamReader(f))
+                for (string l = r.ReadLine(); l != null; l = r.ReadLine())
+                {
+                    DateTime at; var m = Regex.Match(l, @"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\.\d+Z");
+                    if (!m.Success || !DateTime.TryParse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out at)) continue;
+                    last = at; var n = Regex.Match(l, @"streamed memory: (\d+) refusals of"); if (n.Success && n.Groups[1].Value != "0") refused = at;
+                }
+        }
+        catch (IOException) { } catch (UnauthorizedAccessException) { }
+        return refused != DateTime.MinValue && (last - refused).TotalSeconds < 120;
+    }
+    /// The same from the engine's own lines in the play log, for a crash Windows kept no record of: the file, and the mod in the
+    /// calls that led there, if any. Only the last report with the code the game ended with counts: others were dealt with.
+    public static string LastFault(string log, uint code, out string mod)
+    {
+        mod = null; string at = null; int left = 0;
+        try
+        {
+            using (var f = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var r = new StreamReader(f))
+                for (string l = r.ReadLine(); l != null; l = r.ReadLine())
+                {
+                    var m = Regex.Match(l, @"exception 0x([0-9a-fA-F]{8}) at ([^\s]+)");
+                    if (m.Success) { left = 0; if (Convert.ToUInt32(m.Groups[1].Value, 16) != code) continue; at = m.Groups[2].Value; mod = null; left = 60; }
+                    else if (left > 0) left--; else continue;
+                    m = Regex.Match(l, @"([\w .-]+\.asi)\+0x", RegexOptions.IgnoreCase); if (mod == null && m.Success) mod = m.Groups[1].Value.Trim().Split(' ').Last();
+                }
+        }
+        catch (IOException) { } catch (UnauthorizedAccessException) { }
+        return at;
     }
     public bool Killed;
     public IntPtr Window { get { return Native.MainWindow(ProcessId); } }
@@ -116,15 +193,14 @@ class Shaders
     /// changes none of it keeps them. Without that file every new engine file counts as a change.
     static string Stamp(string mode)
     {
-        var f = new FileInfo(App.EngineExe(mode)); if (!f.Exists) return ""; string id = Path.Combine(f.DirectoryName, "shaders.id");
+        var f = new FileInfo(App.EngineExe(mode)); if (!f.Exists) return ""; string id = Path.Combine(f.DirectoryName, "shaders.id"), own = Path.Combine(f.DirectoryName, "shaders-no-rays.id");
+        if (App.Store(mode) == "performance" && File.Exists(own)) id = own; // the mode without ray tracing draws with shaders of its own
         try { if (File.Exists(id)) return "id " + File.ReadAllText(id).Trim() + " " + App.Console; } catch (IOException) { }
         return f.Length + " " + f.LastWriteTimeUtc.Ticks + " " + App.Console;
     }
-    /// Version 5.0 wrote the size and date of its engine. Its shaders are good for every version with the same shaders.id.
-    static bool From50(string had, string now) { return now == "id c60426851b84704745be8ffda9fbfa2d " + App.Console && Regex.IsMatch(had, @"^25934848 \d+ " + Regex.Escape(App.Console) + "$"); }
     static string Marker(string mode, bool all) { return Path.Combine(App.CacheDir(mode), (all ? "prepared-all" : "prepared") + (App.Store(mode) == "performance" ? "-performance" : "") + ".txt"); }
     /// True when this mode's shaders were prepared for the engine files that are there now.
-    public static bool Ready(string mode, bool all = false) { try { string had = File.ReadAllText(Marker(mode, all)).Trim(), now = Stamp(mode); return had == now || From50(had, now); } catch { return false; } }
+    public static bool Ready(string mode, bool all = false) { try { string had = File.ReadAllText(Marker(mode, all)).Trim(), now = Stamp(mode); return had == now; } catch { return false; } }
     public static void Mark(string mode, bool all = false) { try { Put(Marker(mode, all), Stamp(mode)); if (all) Put(Marker(mode, false), Stamp(mode)); } catch { } }
     /// Written beside the old file first: if the PC stops halfway, the old one is still whole and nothing has to be prepared again.
     static void Put(string file, string text)
@@ -142,7 +218,7 @@ class Shaders
             foreach (var x in Directory.GetDirectories(d)) Directory.Delete(x, true);
             foreach (var f in Directory.GetFiles(d).Where(f => !Regex.IsMatch(Path.GetFileName(f), @"^(created|drawn|quad)-"))) File.Delete(f);
         }
-        foreach (var m in App.Stores) foreach (var all in new[] { true, false }) File.Delete(Marker(m, all));
+        foreach (var f in Directory.GetFiles(App.CacheDir(mode), "prepared*.txt")) File.Delete(f);
     }
     /// Adds the lists Potato comes with to the player's own. Returns how many were new.
     public static int Seed(string mode)
@@ -210,6 +286,16 @@ class Shaders
 
 static class Tools
 {
+    /// The megabytes NVIDIA's driver keeps for shaders in this game, 0 if there is no such driver or it does not say.
+    public static int ShaderMemory()
+    {
+        try
+        {
+            var i = new ProcessStartInfo(App.EngineExe(App.Mode), "nv-profile --exe " + App.Program) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            using (var p = Process.Start(i)) { var said = p.StandardOutput.ReadToEndAsync(); if (!p.WaitForExit(5000)) { p.Kill(); return 0; } var m = Regex.Match(said.Result, @"shader heap .*?(\d+) MiB"); return m.Success ? int.Parse(m.Groups[1].Value) : 0; }
+        }
+        catch (Exception e) { App.Log("shader memory: " + e.Message); return 0; }
+    }
     /// Newest logs and the settings in one zip, for asking for help.
     public static string Bundle(string to)
     {

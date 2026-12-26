@@ -446,7 +446,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 };
             }
             crate::cardzones::own(list, card_name(runtime.library));
-            let sharpness = crate::sharpen::strength();
+            let sharpness = crate::sharpen::strength_now();
             d.sharpen = u8::from(sharpness > 0.0);
             d.sharpness = sharpness;
             if runtime.library == ffx::Library::Amd {

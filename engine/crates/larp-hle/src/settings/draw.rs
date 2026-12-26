@@ -284,6 +284,7 @@ pub(super) fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)
     // Who it is.
     c.logo(at(24.0), at(22.0), s(58.0));
     c.text(at(92.0), at(42.0), s(33.0), Face::Head, ink::TEXT, 1.0, "POTATO");
+    c.text(at(92.0) + pen::width(s(33.0), Face::Head, "POTATO") + s(7.0), at(46.0), s(14.0), Face::Strong, ink::SOFT, 1.0, larp_gpu::build_name());
     c.text(at(93.0), at(67.0), s(14.0), Face::Body, ink::FAINT, 1.0, larp_core::i18n::text("look.subtitle"));
 
     // The pages.

@@ -72,6 +72,8 @@ pub enum Target {
     /// A screen effect of the title's (`larp_hle::screenfx`): 0 off, 1 on.
     /// Payload index: 0 vignette, 1 film grain, 2 lens flares, 3 chromatic aberration.
     ScreenEffect(u8),
+    /// The strength of the glow around bright lights (`larp_hle::screenfx`), a factor on the title's.
+    LightGlow,
     /// Live Depth of Field toggle (`larp_gpu::dof`): 0 off, 1 on.
     DepthOfField,
     /// Built-in Game Filter preset (`larp_gpu::planes`): 0 off, 1..=7 curated film presets.
@@ -120,6 +122,7 @@ impl Target {
             Target::RayReconstructionPreset => Some("F"),
             Target::FilterStrength => Some("100%"),
             Target::FilterVibrance | Target::FilterContrast => Some("0%"),
+            Target::LightGlow => Some("35%"),
         }
     }
 
@@ -145,6 +148,7 @@ impl Target {
             | Target::CrowdDensity
             | Target::TrafficDensity
             | Target::ScreenEffect(_)
+            | Target::LightGlow
             | Target::DepthOfField
             | Target::ColorFilter
             | Target::FilterStrength
@@ -740,6 +744,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: None,
+    },
+    Setting {
+        key: "light_glow",
+        page: Page::Picture,
+        label: "Light glow",
+        about: "How strongly bright lights glow and throw rays, as a part of the game's own. Lower is clearer at night and in clubs. Takes effect immediately.",
+        target: Target::LightGlow,
+        choices: &[c("0%", 0.0), c("15%", 0.15), c("25%", 0.25), c("35%", 0.35), c("50%", 0.5), c("75%", 0.75), c("100%", 1.0)],
+        when: When::Now,
+        env: Some("LARP_LIGHT_GLOW"),
     },
     Setting {
         key: "crowd_density",

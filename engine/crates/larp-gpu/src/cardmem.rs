@@ -567,7 +567,11 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
     if crate::cardzones::times() {
         tracing::info!("card memory by object (LARP_CARD_TIMES): {}", crate::hostmem::largest_objects(60));
         let [used, alive] = crate::resource::twins_used();
-        tracing::info!("depth twins (LARP_CARD_TIMES): {used} of {alive} used since the last summary");
+        let [slept, woke] = crate::residency::rests();
+        tracing::info!(
+            "depth twins (LARP_CARD_TIMES): {used} of {alive} used since the last summary; since the start {slept} went \
+             to rest and {woke} came back"
+        );
     }
     let [card_copies, owned, taken_wc, uploaded] = crate::shadow::card_held();
     let [pieces, own_pieces, resting, large] = crate::pieces::held();

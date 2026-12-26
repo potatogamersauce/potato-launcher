@@ -4,6 +4,10 @@
 //! after a long stall; analog stick motion follows its own rules.
 use super::PadState;
 
+/// How long a press waits for a reader, in microseconds. At 100 ms, a frame of a heavy scene
+/// (10 frames a second) lost the shorter presses. (Potato)
+const KEPT_US: u64 = 300_000;
+
 #[derive(Default)]
 pub(super) struct Taps {
     previous: u16,
@@ -31,7 +35,7 @@ impl Taps {
             let bit = 1u16 << i;
             check &= !bit;
             if rising & bit != 0 {
-                self.expires[i] = now.saturating_add(100_000);
+                self.expires[i] = now.saturating_add(KEPT_US);
             } else if now >= self.expires[i] {
                 self.pending &= !bit;
             }
@@ -74,8 +78,20 @@ mod tests {
         t.poll(PadState { left_trigger: 1., right_x: 0.8, ..rest }, true, 5);
         let second = PadState { buttons: A, ..rest };
         t.poll(second, true, 80_005);
-        assert_eq!(t.poll(rest, true, 100_005), second);
-        assert_eq!(t.poll(rest, false, 105_005), rest);
-        assert_eq!(t.poll(rest, true, 115_005), rest);
+        assert_eq!(t.poll(rest, true, KEPT_US + 5), second);
+        assert_eq!(t.poll(rest, false, KEPT_US + 5_005), rest);
+        assert_eq!(t.poll(rest, true, KEPT_US + 15_005), rest);
+    }
+
+    #[test]
+    fn a_short_press_outlives_a_slow_frame_but_not_a_long_stall() {
+        let rest = PadState::default();
+        let press = PadState { buttons: A, ..rest };
+        for (read_at, seen) in [(120_000, press), (250_000, press), (400_000, rest)] {
+            let mut t = Taps::default();
+            t.poll(press, true, 0);
+            t.poll(rest, true, 47_000);
+            assert_eq!(t.poll(rest, true, read_at), seen, "read after {read_at} us");
+        }
     }
 }

@@ -956,7 +956,7 @@ pub(crate) fn run_op98_probe_on_tlas(
 
         list.SetDescriptorHeaps(&[Some(heap.clone())]);
         list.SetComputeRootSignature(&root);
-        list.SetPipelineState(&pso);
+        crate::pipeset::set(&list, &pso);
         list.SetComputeRootShaderResourceView(0, tlas_va);
         if let Some([instances, pool]) = pool_views {
             list.SetComputeRootUnorderedAccessView(1, instances);

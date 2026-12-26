@@ -804,6 +804,7 @@ pub(crate) fn after_present(
                 lease.retire(fence, v);
             }
             crate::dlssfg::note_xefg_frame_fence(fence, v);
+            crate::lag::done_at(crate::reflex::presenting(), fence, v);
             if let Some(h) = hudless {
                 r.retire_hudless.push((v, h));
             }

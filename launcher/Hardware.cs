@@ -36,7 +36,7 @@ static class Hardware
     public static void Pretend(string t)
     {
         var p = t.Split(';'); bool rt = p.Length < 4 || p[3] == "1"; looked = true;
-        best = new Card { Name = p[0], Vendor = Convert.ToUInt32(p[1], 16), Memory = (long)(double.Parse(p[2], CultureInfo.InvariantCulture) * 1073741824.0), Asked = true, RayTracing = rt, MeshShaders = true };
+        if (p.Length > 4) Screen = int.Parse(p[4]); best = new Card { Name = p[0], Vendor = Convert.ToUInt32(p[1], 16), Memory = (long)(double.Parse(p[2], CultureInfo.InvariantCulture) * 1073741824.0), Asked = true, RayTracing = rt, MeshShaders = true };
     }
     /// The card the game should run on: the one with the most memory of its own. Null when Windows shows none.
     public static Card Best() { if (!looked) { looked = true; try { best = Find(); } catch (Exception e) { App.Log("graphics card check: " + e.Message); } } return best; }
@@ -66,6 +66,25 @@ static class Hardware
         finally { Marshal.Release(dev); }
     }
 
+    /// About how fast a card draws, as a multiple of the RTX 3050 Laptop all settings were measured on. From published comparisons
+    /// of the cards, not from tests with this game; what is still too heavy, the engine's guard thins while playing.
+    static readonly string[] Speeds = {
+        "RTX 5090=8; RTX 5080=5.5; RTX 5070 Ti=4.8; RTX 5070=3.9; RTX 5060 Ti=2.8; RTX 5060=2.4; RTX 5050=1.7",
+        "RTX 4090=6.3; RTX 4080=4.9; RTX 4070 Ti=3.9; RTX 4070 SUPER=3.7; RTX 4070=3.2; RTX 4060 Ti=2.4; RTX 4060=1.95; RTX 4050=1.8",
+        "RTX 3090=3.8; RTX 3080=3.3; RTX 3070 Ti=2.7; RTX 3070=2.5; RTX 3060 Ti=2.2; RTX 3060=1.7; RTX 3050=1.3",
+        "RTX 2080 Ti=2.5; RTX 2080=2; RTX 2070=1.7; RTX 2060=1.4; GTX 1080 Ti=2.2; GTX 1080=1.7; GTX 1070=1.4; GTX 1060=0.9; GTX 1660=1.1; GTX 1650=0.7",
+        "RX 9070=4.2; RX 9060=2.3; RX 7900=4.2; RX 7800=2.8; RX 7700=2.4; RX 7600=1.6; RX 6950=3.4; RX 6900=3; RX 6800=2.6; RX 6750=2.1; RX 6700=1.9; RX 6650=1.5; RX 6600=1.3; RX 5700=1.6; RX 5600=1.4",
+        "Arc B580=1.9; Arc B570=1.7; Arc A770=1.6; Arc A750=1.5; Arc A580=1.3" };
+    static double Speed(Card c)
+    {
+        string name = System.Text.RegularExpressions.Regex.Replace(c.Name, @"\((R|TM)\)|\s+", m => m.Value.Trim() == "" ? " " : ""); bool laptop = name.IndexOf("Laptop", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Max-Q", StringComparison.OrdinalIgnoreCase) >= 0 || System.Text.RegularExpressions.Regex.IsMatch(name, @"RX \d{4}(M|S)\b");
+        foreach (var x in Speeds.SelectMany(l => l.Split(';')).Select(x => x.Trim().Split('='))) // Ti and Super stand before the plain card
+            if (name.IndexOf(x[0], StringComparison.OrdinalIgnoreCase) >= 0) { double v = double.Parse(x[1], CultureInfo.InvariantCulture); return laptop ? v * (v > 3 ? 0.65 : 0.78) : v; }
+        return c.Gb < 7.2 ? 1.4 : c.Gb < 11 ? 2 : c.Gb < 15 ? 2.4 : 3.2; // a card not in the list
+    }
+    /// The monitor's height for --card, else 0 to look.
+    public static int Screen; static int ScreenHeight() { return Screen > 0 ? Screen : Native.ScreenHeight(); }
+
     // ---- settings for a card -----------------------------------------------------
     public static string Size(Card c) { double g = c.Gb; return g < 3.3 ? "2 GB" : g < 5.2 ? "4 GB" : g < 7.2 ? "6 GB" : g < 11 ? "8 GB" : "12 GB"; }
 
@@ -73,33 +92,51 @@ static class Hardware
     public static Dictionary<string, string> Changes(Card c, string mode)
     {
         var d = new Dictionary<string, string>(); Action<string> put = t => { foreach (var x in t.Split(';')) { int i = x.IndexOf('='); d[x.Substring(0, i).Trim()] = x.Substring(i + 1).Trim(); } };
-        const string small = "upscaler_mode=performance; crowd_density=25%; traffic_density=25%; decal_quality=low; deepsurface_quality=low";
+        const string small = "resolution=1280x720; upscaler_mode=performance; crowd_density=25%; traffic_density=25%; decal_quality=low; deepsurface_quality=low";
         // DLSS needs an RTX card. XeSS runs best on Intel's own cards and FSR runs on all of them.
         d["upscaler"] = c.Rtx ? "dlss" : c.Intel ? "xess" : "fsr"; if (!c.Nvidia) d["reflex"] = "off";
-        // Each mode is made for a group of cards. Performance also runs on big cards, which then get sharper textures.
-        if (mode == "performance") { if (c.Gb < 3.3) put(small); else if (c.Gb > 7.2) put("texture_detail=full; crowd_density=75%; traffic_density=65%"); else if (c.Gb > 5.2) put("texture_detail=1 level down"); return d; }
-        switch (mode == "high" ? "6 GB" : mode == "ultra" ? c.Gb < 11 ? "8 GB" : "12 GB" : "")
+        // DLSS starts from 1280x720 at quality (defaults/settings.ini), the user's choice: 18 % faster than 1664x936 at quality. The others sharpen less.
+        if (!c.Rtx) put("resolution=1280x720; upscaler_mode=quality; upscaler_sharpening=0.4");
+        // The picture's size follows how fast the card is, the textures how much memory it has, and neither goes past the monitor.
+        double speed = Speed(c);
+        if (mode == "performance")
         {
-            case "6 GB": put("resolution=1920x1080; upscaler_mode=balanced; texture_detail=1 level down; crowd_density=50%; traffic_density=50%; vehicle_hd_count=2"); break;
-            case "8 GB": put("resolution=1920x1080; upscaler_mode=quality; texture_detail=full; crowd_density=75%; traffic_density=65%; object_detail_distance=0.75; grass_lod=0.75; vehicle_hd_count=3; " + All("medium")); break;
-            case "12 GB": put("resolution=2560x1440; upscaler_mode=quality; texture_detail=full; crowd_density=100%; traffic_density=100%; object_detail_distance=1; grass_lod=1; vehicle_hd_count=4; rt_dynamic_shadows=on; rt_lod_light_shadows=on; decal_quality=high; " + All("high")); break;
+            put("crowd_density=50%; traffic_density=50%");
+            if (c.Gb < 3.3) put(small); else if (c.Gb > 7.2) put("texture_detail=full; crowd_density=75%; traffic_density=75%"); else if (c.Gb > 5.2) put("texture_detail=1 level down");
+            if (c.Gb > 5.2 && speed >= 1.6) put("resolution=1920x1080; upscaler_mode=balanced; upscaler_sharpening=0.4");
+            return d;
         }
+        if (mode != "high" && mode != "ultra") return d;
+        put(speed < 1.5 ? "resolution=1920x1080; upscaler_mode=performance" : speed < 2.1 ? "resolution=1920x1080; upscaler_mode=balanced" : speed < 3 || c.Gb < 7.2 ? "resolution=1920x1080; upscaler_mode=quality"
+            : speed < 4.4 || c.Gb < 11 ? "resolution=2560x1440; upscaler_mode=balanced" : speed < 6 || c.Gb < 15 ? "resolution=2560x1440; upscaler_mode=quality" : "resolution=3840x2160; upscaler_mode=performance");
+        d["upscaler_sharpening"] = "0.4"; int high = ScreenHeight();
+        if (high > 0 && high < 1440 && d["resolution"] != "1920x1080") put("resolution=1920x1080; upscaler_mode=quality");
+        else if (high > 0 && high < 2160 && d["resolution"] == "3840x2160") put("resolution=2560x1440; upscaler_mode=quality");
+        if (mode == "high") { put("texture_detail=1 level down; crowd_density=75%; traffic_density=75%; vehicle_hd_count=2"); if (c.Gb > 7.2) d["texture_detail"] = "full"; return d; }
+        put("texture_detail=full; crowd_density=85%; traffic_density=85%; object_detail_distance=0.75; grass_lod=0.75; vehicle_hd_count=3; " + All("medium"));
+        if (c.Gb >= 11 && speed >= 3)
+        {
+            put("object_detail_distance=1; grass_lod=1; vehicle_hd_count=4; decal_quality=high; " + All("high")); if (speed >= 4.4) put("rt_dynamic_shadows=on; rt_lod_light_shadows=on");
+            if (Environment.ProcessorCount >= 16) put("crowd_density=100%; traffic_density=100%"); // people and cars are the processor's work
+        }
+        else if (c.Gb >= 11) put("texture_quality=high; people_texture_limit=high; people_props_texture_limit=high; vehicle_texture_limit=high; weapon_texture_limit=high"); // much memory on a slower card: sharp textures, the rest as with 8 GB
         return d;
     }
     /// What a preset changes on top of the settings for the card.
     public static Dictionary<string, string> Preset(Card c, string kind)
     {
         var d = new Dictionary<string, string>(); bool small = c.Gb < 5.2;
-        if (kind == "faster") { d["upscaler_mode"] = "performance"; d["crowd_density"] = "25%"; d["traffic_density"] = "25%"; d["object_detail_distance"] = "0.5"; if (!small) d["texture_detail"] = "1 level down"; }
-        if (kind == "sharper") { d["resolution"] = small ? "1664x936" : c.Gb < 11 ? "2560x1440" : "3840x2160"; d["upscaler_mode"] = small ? "quality" : "balanced"; }
+        if (kind == "faster") { if (small) d["resolution"] = "1280x720"; d["upscaler_mode"] = "performance"; d["crowd_density"] = "25%"; d["traffic_density"] = "25%"; d["object_detail_distance"] = "0.5"; if (!small) d["texture_detail"] = "1 level down"; }
+        if (kind == "sharper") { d["resolution"] = small ? "1920x1080" : c.Gb < 11 ? "2560x1440" : "3840x2160"; d["upscaler_mode"] = small ? "performance" : "balanced"; }
         return d;
     }
     static string All(string q)
     {
-        return string.Join("; ", "bvh_quality rt_directional_shadows rt_local_shadows texture_quality people_texture_limit people_props_texture_limit shadow_soft_shadows subsurface_scatter_quality hair_gpu_memory_budget local_shadow_quality reflection_quality volumetrics_quality directional_shadow_quality particle_quality vehicle_texture_limit weapon_texture_limit".Split(' ').Select(k => k + "=" + q));
+        return string.Join("; ", "bvh_quality rt_directional_shadows rt_local_shadows texture_quality people_texture_limit people_props_texture_limit shadow_soft_shadows subsurface_scatter_quality hair_gpu_memory_budget local_shadow_quality reflection_quality directional_shadow_quality particle_quality vehicle_texture_limit weapon_texture_limit".Split(' ').Select(k => k + "=" + q));
     }
     /// The mode that suits the card. A GTX card has no ray tracing the game can use, whatever its memory.
-    public static string Mode(Card c) { return c.Asked && !c.RayTracing || c.Gb < 3.3 ? "performance" : c.Gb < 5.2 ? "balanced" : c.Gb < 7.2 ? "high" : "ultra"; }
+    /// AMD's cards of 8 GB trace rays far slower than NVIDIA's: Quality, not Ultra Quality.
+    public static string Mode(Card c) { return c.Asked && !c.RayTracing || c.Gb < 3.3 ? "performance" : c.Gb < 5.2 ? "balanced" : c.Gb < (c.Amd ? 11 : 7.2) ? "high" : "ultra"; }
     /// What stands against a mode on this card, or null.
     public static string Against(Card c, string mode)
     {

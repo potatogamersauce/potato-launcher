@@ -416,7 +416,15 @@ PSOutput main(PSInput inp)
     float3 c84 = asfloat(cbC.Load3(min(cbCBase + 132u, RAW_MAX_OFFSET))); // 0x84: normalScale, grazingRoughScale, alphaScale
 
     int uvInt = int(10.0f * uv.y);
-    float opacity = voxOcc * inp.color3;
+    // While a tree changes between two detail levels the title draws both, one thinned by the fade
+    // and one by its complement. Their dither patterns are unrelated, so near the middle of the
+    // change up to a quarter of the crown was in neither. Each level now stays whole until the
+    // other one is: the fade runs at twice its rate and stops at one.
+    uint ditherInvBase;
+    ByteAddressBuffer ditherInvBuf = open_raw(tabB, 32u, ditherInvBase); // 0x20
+    uint ditherInv = ditherInvBuf.Load(raw_off(ditherInvBase, 32u));
+    float lodFade = (ditherInv != 0u) ? (1.0f - saturate(2.0f * (1.0f - inp.color3))) : saturate(2.0f * inp.color3);
+    float opacity = voxOcc * lodFade;
     float mvFade = 1.0f;
 
     [branch]
@@ -445,10 +453,6 @@ PSOutput main(PSInput inp)
     ByteAddressBuffer ditherCfgBuf = open_raw(tabA, 1600u, ditherCfgBase); // 0x640
     float ditherFadeW = asfloat(ditherCfgBuf.Load(raw_off(ditherCfgBase, 608u))); // 0x260
     float alphaMul    = asfloat(ditherCfgBuf.Load(raw_off(ditherCfgBase, 620u))); // 0x26c
-
-    uint ditherInvBase;
-    ByteAddressBuffer ditherInvBuf = open_raw(tabB, 32u, ditherInvBase); // 0x20
-    uint ditherInv = ditherInvBuf.Load(raw_off(ditherInvBase, 32u));
 
     float invOp = 1.0f - opacity;
     float fadeFactor = (ditherInv != 0u) ? (ditherFadeW * invOp) : mad(-ditherFadeW, invOp, 1.0f);

@@ -508,11 +508,88 @@ pub fn load_mods() {
     });
 }
 
+/// Whether `LARP_OPTISCALER` asks for OptiScaler. (Potato)
+fn optiscaler_asked(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
+/// What OptiScaler's own settings file has to say for it to work from a folder of its own beside this
+/// program: where its files are, and that it asks nobody for updates unless its user chose so. `now`
+/// reads a value. (Potato)
+fn optiscaler_settings(folder: &str, now: impl Fn(&str, &str) -> Option<String>) -> Vec<(&'static str, &'static str, String)> {
+    let mut set = vec![("Libraries", "OptiDllPath", folder.to_owned())];
+    if now("Hotfix", "CheckForUpdate").is_none_or(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "" | "auto")) {
+        set.push(("Hotfix", "CheckForUpdate", "false".to_owned()));
+    }
+    set
+}
+
+/// Loads OptiScaler from `optiscaler\` beside the program or `LARP_OPTISCALER_PATH`, before Direct3D is
+/// loaded, when `LARP_OPTISCALER=1`. It then answers the upscaler calls of this layer in place of the
+/// upscaler asked for; its own menu (Insert) says with what. Without its files, or when it does not
+/// load, the title runs as without it. (Potato)
+#[cfg(windows)]
+fn load_optiscaler() {
+    use windows_sys::Win32::System::WindowsProgramming::{GetPrivateProfileStringW, WritePrivateProfileStringW};
+    if !optiscaler_asked(std::env::var("LARP_OPTISCALER").ok().as_deref()) {
+        return;
+    }
+    let folder = std::env::var_os("LARP_OPTISCALER_PATH")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("optiscaler"))));
+    let Some(folder) = folder else { return };
+    let dll = folder.join("OptiScaler.dll");
+    if !dll.is_file() {
+        tracing::warn!(path = %dll.display(), "OptiScaler is asked for (LARP_OPTISCALER=1) but not there; the title runs without it");
+        return;
+    }
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+    let ini = wide(&folder.join("OptiScaler.ini").to_string_lossy());
+    let now = |section: &str, key: &str| {
+        let mut out = [0u16; 512];
+        // SAFETY: terminated names, our own buffer and its length.
+        let n = unsafe {
+            GetPrivateProfileStringW(wide(section).as_ptr(), wide(key).as_ptr(), wide("").as_ptr(), out.as_mut_ptr(), out.len() as u32, ini.as_ptr())
+        };
+        Some(String::from_utf16_lossy(&out[..n as usize]))
+    };
+    for (section, key, value) in optiscaler_settings(&folder.to_string_lossy(), now) {
+        // SAFETY: terminated texts.
+        if unsafe { WritePrivateProfileStringW(wide(section).as_ptr(), wide(key).as_ptr(), wide(&value).as_ptr(), ini.as_ptr()) } == 0 {
+            tracing::warn!(section, key, "OptiScaler.ini could not be written");
+        }
+    }
+    match load_library(&dll) {
+        Ok(()) => {
+            tracing::info!(path = %dll.display(), "OptiScaler loaded (Insert opens its menu)");
+            eprintln!("OptiScaler loaded ({}). Insert opens its menu.", dll.display());
+        }
+        Err(code) => {
+            tracing::warn!(path = %dll.display(), error = code, "OptiScaler failed to load; the title runs without it");
+            eprintln!("OptiScaler failed to load (error {code}).");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn optiscaler_is_off_unless_asked_and_keeps_its_users_choices() {
+    assert!(!optiscaler_asked(None) && !optiscaler_asked(Some("0")) && optiscaler_asked(Some(" On ")));
+    let folder = "C:\\x";
+    let update = |set: Vec<(&str, &str, String)>| set.iter().any(|(_, key, _)| *key == "CheckForUpdate");
+    assert!(update(optiscaler_settings(folder, |_, _| Some("auto".into()))));
+    assert!(!update(optiscaler_settings(folder, |_, _| Some("true".into()))));
+    assert_eq!(optiscaler_settings(folder, |_, _| None)[0], ("Libraries", "OptiDllPath", folder.to_owned()));
+}
+
 /// Loads MFG Unlocker, `winmm.dll` (a proxy beside `larp.exe`, else Windows'
 /// own), and `mods\`, in that order. `host` (from `host_name::apply`,
 /// called before anything else that can load a mod) is dropped, and the main
 /// module's real name back, when they are loaded.
 pub fn load_all(host: crate::host_name::Guard) {
+    #[cfg(windows)]
+    load_optiscaler();
     load_mfg();
     load_winmm(host.shown_as());
     load_mods();

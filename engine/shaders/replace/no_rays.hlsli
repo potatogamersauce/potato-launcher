@@ -36,4 +36,24 @@ struct PotatoNoRay
     float3x4 CandidateWorldToObject3x4() { return (float3x4)0; }
 };
 #define RayQuery PotatoNoRay
+
+// Soft light indoors. There the title has nothing but traced light for what no lamp reaches: with every ray missing it is
+// exactly zero, and rooms are black. The flag is bit 3 of the G-buffer's material word: surfaces inside buildings, which get no
+// sky. The strength is in the units of the picture before tone mapping (the exposure is in it), so a room looks the same by day
+// and by night, and the camera no longer opens up until windows are white. Outdoors nothing changes.
+#ifndef POTATO_INDOOR
+#define POTATO_INDOOR 0.13
+#endif
+float3 potato_indoor(bool indoors, float3 n, float ao)
+{
+    return indoors ? float3(1.03, 1.0, 0.96) * (POTATO_INDOOR * (1.0 + 0.2 * n.z) * ao) : float3(0.0, 0.0, 0.0);
+}
+
+// A reflection's ray that misses shows the sky, also in a room without a window: indoors no mirror image is brighter than the
+// room's soft light. `exposure` takes the light into the picture's units.
+float3 potato_indoor_mirror(bool indoors, float3 light, float exposure)
+{
+    float seen = max(max(light.x, light.y), light.z) * exposure;
+    return indoors && seen > POTATO_INDOOR * 1.3 ? light * (POTATO_INDOOR * 1.3 / seen) : light;
+}
 #endif

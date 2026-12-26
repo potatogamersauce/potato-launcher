@@ -27,8 +27,13 @@
 //! itself (`VALUES + 4 * index`). The grain and the flares were not yet
 //! watched in game with their rows off, which their rows say.
 
+//!
+//! And the glow around bright lights (`light_glow`; written for Potato, 2026-12-25): the value
+//! `postfx_intensity_bloom`, the factor the last picture pass adds the blurred bright parts with, is
+//! made a part of itself. Drawn small and scaled up, a string of bulbs lit half the picture.
+
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use larp_loader::callhook::{self, Regs};
 
@@ -65,6 +70,33 @@ const LENS_FLARES: &[Neutral] = &[(0x33c, 1, 0.0)];
 /// `chrom_aberration_coeff` (`0x336`) and `chrom_aberration_coeff2` (`0x337`),
 /// verified by JOAAT hash in the title's `0x1465D9A20` postfx variable table.
 const CHROMATIC_ABERRATION: &[Neutral] = &[(0x336, 2, 0.0)];
+
+/// `postfx_intensity_bloom` (2.88 where no time of day gives it one).
+const BLOOM: usize = 0x288;
+/// `postfx_lens_flares_intensity`: the rays and coloured ghosts around the same lights. They are weakened
+/// with the glow: at their full strength every lamp of a club still threw a star over the room.
+const FLARES: usize = 0x33c;
+/// The part of the title's glow that is left without a choice of the player's.
+pub const GLOW: f32 = 0.35;
+static GLOWS: AtomicU32 = AtomicU32::new(GLOW.to_bits());
+
+/// The part of the title's glow around bright lights to show.
+pub fn set_glow(part: f32) {
+    GLOWS.store(part.clamp(0.0, 1.0).to_bits(), Ordering::Release);
+}
+
+/// Makes one value a part of itself, keeping what was there.
+///
+/// # Safety
+/// `values` holds `index`.
+unsafe fn weaken(values: *mut f32, index: usize, part: f32, saved: &mut Vec<(usize, f32)>) {
+    // SAFETY: the caller's array.
+    unsafe {
+        let was = values.add(index).read();
+        saved.push((index, was));
+        values.add(index).write(was * part);
+    }
+}
 
 /// A screen effect of the title's with a row of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,7 +236,8 @@ unsafe extern "C" fn building(regs: *mut Regs) {
     let base = BASE.load(Ordering::Acquire);
     let values = (base + VALUES) as *mut f32;
     let stub = RETURN_STUB.load(Ordering::Acquire);
-    if off == [false; 4] || stub == 0 {
+    let glow = f32::from_bits(GLOWS.load(Ordering::Acquire));
+    if (off == [false; 4] && glow == 1.0) || stub == 0 {
         return;
     }
     UNDER_WAY.with_borrow_mut(|under_way| {
@@ -214,6 +247,11 @@ unsafe extern "C" fn building(regs: *mut Regs) {
         unsafe {
             for effect in left_out(off) {
                 neutralise(values, effect.neutral(), &mut under_way.values);
+            }
+            if glow != 1.0 {
+                weaken(values, BLOOM, glow, &mut under_way.values);
+                // Zero already where the player has them off.
+                weaken(values, FLARES, glow, &mut under_way.values);
             }
             if off[Effect::Vignette as usize] {
                 under_way.vignettes = Some(VIGNETTE_TABLES.map(|table| drop_vignettes((base + table) as *mut u8)));
@@ -318,6 +356,31 @@ mod tests {
         assert_eq!(Effect::FilmGrain.neutral(), &[(0x28f, 1, 0.0)]);
         assert_eq!(Effect::LensFlares.neutral(), &[(0x33c, 1, 0.0)]);
         assert_eq!(Effect::ChromaticAberration.neutral(), &[(0x336, 2, 0.0)]);
+    }
+
+    #[test]
+    fn the_glow_is_weakened_alone_and_comes_back() {
+        let before = values();
+        let mut now = before.clone();
+        let mut saved = Vec::new();
+        // SAFETY: an array holding every index named.
+        unsafe {
+            weaken(now.as_mut_ptr(), BLOOM, 0.5, &mut saved);
+            weaken(now.as_mut_ptr(), FLARES, 0.5, &mut saved);
+        }
+        assert_eq!((0..now.len()).filter(|&i| now[i] != before[i]).collect::<Vec<_>>(), [BLOOM, FLARES]);
+        assert_eq!((now[BLOOM], now[FLARES]), (before[BLOOM] * 0.5, before[FLARES] * 0.5));
+        // Off as well: put back in the reverse order, so the title's own value returns.
+        // SAFETY: as above.
+        unsafe { put_back(now.as_mut_ptr(), &mut saved) };
+        unsafe {
+            neutralise(now.as_mut_ptr(), LENS_FLARES, &mut saved);
+            weaken(now.as_mut_ptr(), FLARES, 0.5, &mut saved);
+        }
+        assert_eq!(now[FLARES], 0.0);
+        // SAFETY: as above.
+        unsafe { put_back(now.as_mut_ptr(), &mut saved) };
+        assert_eq!(now, before);
     }
 
     #[test]

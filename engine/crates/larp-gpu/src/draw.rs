@@ -4090,7 +4090,7 @@ impl State {
         // address is another host pipeline (the list keeps the old one).
         if self.host_pipeline != p.pso.as_raw() as usize {
             // SAFETY: an open list and a live pipeline.
-            unsafe { l.SetPipelineState(&p.pso) };
+            unsafe { crate::pipeset::set(l, &p.pso) };
             self.host_pipeline = p.pso.as_raw() as usize;
             list.used_pipeline_arc(&p.name);
             // The title may release the pipeline before it submits the list.

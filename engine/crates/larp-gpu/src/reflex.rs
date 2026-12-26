@@ -461,6 +461,7 @@ pub fn tick_begin() {
         crate::ticks::wait();
     }
     TICK.store(frame, Relaxed);
+    crate::lag::mark(frame, crate::lag::Stage::Tick);
     mark(api, frame, Kind::SimulationStart);
 }
 
@@ -486,6 +487,7 @@ pub fn tick_end() {
 /// a tick's second flip, nothing.
 pub fn frame_built() {
     let frame = TICK.load(Relaxed);
+    crate::lag::mark(frame, crate::lag::Stage::Built);
     if frame != 0 && FLIPPED.swap(frame, Relaxed) != frame && BUILT.swap(frame, Relaxed) != 0 {
         NOT_BEGUN.fetch_add(1, Relaxed);
     }
@@ -505,6 +507,7 @@ pub fn frame_posted(token: u64) {
         return;
     }
     let frame = if built != 0 { (built, true) } else { (number(), false) };
+    crate::lag::mark(frame.0, crate::lag::Stage::Posted);
     let mut submitting = submitting();
     submitting.posted.push_back(frame);
     while submitting.posted.len() > POSTED {
@@ -523,6 +526,7 @@ pub(crate) fn submit_begin() {
         submitting.current = Some(frame);
         frame.0
     };
+    crate::lag::mark(frame, crate::lag::Stage::Submitting);
     mark(api, frame, Kind::SubmitStart);
 }
 
@@ -535,6 +539,7 @@ pub(crate) fn submit_end() -> u64 {
     let (frame, ticked) = submitting().current.take().unwrap_or_else(|| (number(), false));
     if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
     mark(api, frame, Kind::SubmitEnd);
+    crate::lag::mark(frame, crate::lag::Stage::Presenting);
     PRESENTING.store(frame, Relaxed);
     frame
 }
@@ -606,6 +611,10 @@ pub(crate) fn line() {
             longest as f64 / 1e3,
         );
     }
+    if crate::cardzones::times() {
+        tracing::info!("  turns in the driver (LARP_CARD_TIMES): {}", crate::pipeset::figures());
+    }
+    crate::lag::line();
     let (cap_waits, cap_us) = crate::dlssfg::take_fence_cap_stats();
     if cap_waits != 0 {
         tracing::info!(

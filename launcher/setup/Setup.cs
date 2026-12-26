@@ -20,12 +20,12 @@ using System.Windows.Media.Imaging;
 [assembly: AssemblyProduct("Potato")]
 [assembly: AssemblyCompany("Alyong")]
 [assembly: AssemblyDescription("Installs Potato, an Xbox Series compatibility launcher")]
-[assembly: AssemblyFileVersion("5.0.4.0")]
-[assembly: AssemblyVersion("5.0.4.0")]
+[assembly: AssemblyFileVersion("5.0.5.0")]
+[assembly: AssemblyVersion("5.0.5.0")]
 
 static class Setup
 {
-    const string Version = "5.0.4", GameFile = "game_scarlett_master.exe", ListFile = "installed-files.txt", Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Potato";
+    const string Version = "5.0.5", GameFile = "game_scarlett_master.exe", ListFile = "installed-files.txt", Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Potato";
     /// The player's own files: an update leaves them as they are.
     static readonly string[] own = { "potato.ini", "controls.ini" };
     static Stream Res(string n) { return Assembly.GetExecutingAssembly().GetManifestResourceStream(n); }

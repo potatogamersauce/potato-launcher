@@ -373,6 +373,26 @@ struct Change {
     found_hashes: Option<Arc<Hashes>>,
     /// With [`kept_check`]: the hashes of the pieces its reads brought.
     hashes: Hashes,
+    /// When the title asked for it ([`load_times`]).
+    asked: std::time::Instant,
+}
+
+/// How long the levels asked for since the last line took from the title's
+/// request until the texture shows them, in ms: the figure behind "textures
+/// load slowly" (Potato, 2026-12-25).
+static LOAD_MS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// [`LOAD_MS`] in words, and begins anew.
+pub(crate) fn load_times() -> Option<String> {
+    let mut ms = std::mem::take(&mut *LOAD_MS.lock().unwrap_or_else(|e| e.into_inner()));
+    ms.sort_unstable();
+    let at = |thousandths: usize| ms[(ms.len() - 1) * thousandths / 1000];
+    let longest = *ms.last()?;
+    let slow = ms.iter().filter(|&&t| t >= 1000).count();
+    Some(format!(
+        "{} loaded: median {} ms, 95 of 100 within {} ms, 99 within {} ms, longest {longest} ms; {slow} took a second or more",
+        ms.len(), at(500), at(950), at(990)
+    ))
 }
 
 /// A handle's record.
@@ -855,6 +875,7 @@ fn open_change(store: &mut Store, r: &mut Record, first: u32, new: (u32, u32)) {
         found,
         found_hashes,
         hashes: Hashes::new(),
+        asked: std::time::Instant::now(),
     });
 }
 
@@ -1710,6 +1731,12 @@ fn cpu_image_of(r: &mut Record, shape: &Shape) -> Option<CpuImage> {
 fn advance(store: &mut Store, handle: u64, r: &mut Record) {
     while r.changes.front().is_some_and(|c| c.issued && c.open == 0) {
         let Some(c) = r.changes.pop_front() else { break };
+        if !c.found && c.new.0 < c.new.1 {
+            let mut ms = LOAD_MS.lock().unwrap_or_else(|e| e.into_inner());
+            if ms.len() < 100_000 {
+                ms.push(c.asked.elapsed().as_millis() as u32);
+            }
+        }
         complete(store, handle, r, c);
     }
 }

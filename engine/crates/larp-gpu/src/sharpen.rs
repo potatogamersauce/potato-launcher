@@ -75,6 +75,75 @@ pub fn strength() -> f32 {
     f32::from_bits(ASKED.load(Relaxed))
 }
 
+/// The share of the strength left, in percent, while the view moves fast and frames are generated
+/// (`LARP_SHARPEN_MOVING`, 0 to 100, 50 unset; 100: always the whole strength).
+///
+/// A generated frame is put together from moved pixels, which smooths the finest grain away, and the
+/// sharpening makes most of that grain: trees changed between grainy and smooth at every shown picture
+/// while the camera turned, which looked like flicker. At half the strength the difference is half as
+/// large, and the generated frames are as sharp as before. (Potato)
+fn moving_share() -> f32 {
+    static SHARE: OnceLock<f32> = OnceLock::new();
+    *SHARE.get_or_init(|| {
+        let asked = std::env::var("LARP_SHARPEN_MOVING").ok().and_then(|v| v.trim().parse::<f32>().ok());
+        asked.filter(|v| v.is_finite()).unwrap_or(50.0).clamp(0.0, 100.0) / 100.0
+    })
+}
+
+/// Degrees turned and metres gone in one frame at which the view moves fast.
+const FAST_DEGREES: f32 = 0.8;
+const FAST_METRES: f32 = 0.6;
+/// How much of the way to the frame's own movement is gone at each frame.
+const FOLLOW: f32 = 0.35;
+
+/// How fast the view moves from camera `a` to `b` ([`crate::dlssfg::Camera::matrix`]): 0 still, 1 fast.
+/// A cut to another place is not a movement.
+fn movement(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> f32 {
+    let sum = |f: &dyn Fn(usize) -> f32| (0..3).map(f).sum::<f32>();
+    let along = sum(&|i| a[2][i] * b[2][i]).clamp(-1.0, 1.0);
+    // From the chord: exact for small angles, where the cosine is not.
+    let degrees = 2.0 * (sum(&|i| (a[2][i] - b[2][i]).powi(2)).sqrt() / 2.0).clamp(0.0, 1.0).asin().to_degrees();
+    let metres = sum(&|i| (a[3][i] - b[3][i]).powi(2)).sqrt();
+    let speed = degrees / FAST_DEGREES + metres / FAST_METRES;
+    if !speed.is_finite() || along < 0.5 || metres > 20.0 { 0.0 } else { speed.min(1.0) }
+}
+
+/// The strength for the frame being upscaled: [`strength`], less while the view moves and frames are
+/// generated ([`moving_share`]). Called once a frame, by the upscaler that sharpens it.
+pub(crate) fn strength_now() -> f32 {
+    struct Seen {
+        camera: [[f32; 4]; 4],
+        speed: f32,
+    }
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let whole = strength();
+    if whole <= 0.0 || moving_share() >= 1.0 || !(crate::xefg::presents() || crate::dlssfg::generated_each() > 0) {
+        return whole;
+    }
+    let Some(camera) = crate::dlssfg::camera_now() else { return whole };
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let speed = seen.as_ref().map_or(0.0, |last| last.speed + (movement(&last.camera, &camera) - last.speed) * FOLLOW);
+    *seen = Some(Seen { camera, speed });
+    whole * (1.0 - speed * (1.0 - moving_share()))
+}
+
+#[cfg(test)]
+#[test]
+fn the_view_is_still_moves_and_cuts() {
+    let at = |degrees: f32, x: f32| {
+        let (s, c) = degrees.to_radians().sin_cos();
+        [[c, s, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [-s, c, 0.0, 0.0], [x, 0.0, 0.0, 1.0]]
+    };
+    assert_eq!(movement(&at(10.0, 5.0), &at(10.0, 5.0)), 0.0);
+    let slow = movement(&at(0.0, 0.0), &at(0.4, 0.0));
+    assert!((slow - 0.5).abs() < 0.01, "{slow}");
+    assert_eq!(movement(&at(0.0, 0.0), &at(3.0, 0.0)), 1.0);
+    assert_eq!(movement(&at(0.0, 0.0), &at(0.0, 1.0)), 1.0, "driving");
+    assert_eq!(movement(&at(0.0, 0.0), &at(0.0, 500.0)), 0.0, "another place");
+    assert_eq!(movement(&at(0.0, 0.0), &at(180.0, 0.0)), 0.0, "a cut");
+    assert_eq!(movement(&at(0.0, 0.0), &[[f32::NAN; 4]; 4]), 0.0);
+}
+
 const NIS_MAIN: &str = include_str!("nis/NIS_Main.hlsl");
 const NIS_SCALER: &str = include_str!("nis/NIS_Scaler.h");
 
@@ -403,7 +472,7 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
 pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, output: *mut c_void, hdr: bool) {
     LAST_DLSS.store(crate::frame::current().max(1), Relaxed);
     HDR.store(hdr, Relaxed);
-    let strength = strength();
+    let strength = strength_now();
     if strength <= 0.0 || GIVEN_UP.get().is_some() {
         return;
     }
@@ -459,7 +528,7 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, output: *m
         crate::barriers::record_textures(l, &[output_back, copy_back]);
         l.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         l.SetComputeRootSignature(&pass.root);
-        l.SetPipelineState(pipeline);
+        crate::pipeset::set(&l, pipeline);
         l.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const constants).cast(), 0);
         l.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) });
         l.Dispatch(width.div_ceil(BLOCK), height.div_ceil(BLOCK), 1);

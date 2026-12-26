@@ -24,8 +24,9 @@ struct PopulationState {
     crowd_scale_bits: AtomicU32,
     crowd_cap_scale_bits: AtomicU32,
     traffic_scale_bits: AtomicU32,
-    /// The part of both the heavy scene guard leaves (`crate::guard`).
-    guard_bits: AtomicU32,
+    /// The parts of the people and of the cars the heavy scene guard leaves (`crate::guard`).
+    guard_people_bits: AtomicU32,
+    guard_cars_bits: AtomicU32,
     /// A cutscene plays: the title's own numbers.
     whole: AtomicBool,
     crowd_hooked: AtomicBool,
@@ -48,7 +49,8 @@ impl PopulationState {
             crowd_scale_bits: AtomicU32::new(1.0_f32.to_bits()),
             crowd_cap_scale_bits: AtomicU32::new(1.0_f32.to_bits()),
             traffic_scale_bits: AtomicU32::new(1.0_f32.to_bits()),
-            guard_bits: AtomicU32::new(1.0_f32.to_bits()),
+            guard_people_bits: AtomicU32::new(1.0_f32.to_bits()),
+            guard_cars_bits: AtomicU32::new(1.0_f32.to_bits()),
             whole: AtomicBool::new(false),
             crowd_hooked: AtomicBool::new(false),
             traffic_hooked: AtomicBool::new(false),
@@ -78,13 +80,17 @@ impl PopulationState {
 
     fn sync_targets(&self) {
         if let Some(t) = self.targets.get() {
-            let part = f32::from_bits(self.guard_bits.load(Ordering::Acquire));
-            let (crowd, traffic) =
-                (if self.is_crowd_hooked() { part } else { 1.0 }, if self.is_traffic_hooked() { part } else { 1.0 });
+            let part = |bits: &AtomicU32, hooked: bool| if hooked { f32::from_bits(bits.load(Ordering::Acquire)) } else { 1.0 };
+            let crowd = part(&self.guard_people_bits, self.is_crowd_hooked());
+            let traffic = part(&self.guard_cars_bits, self.is_traffic_hooked());
+            // The title multiplies the number it wants by the density: both with the whole scale made
+            // 40 % into 16 %, and with the guard's fifth into less than 1 %: empty streets. Each takes
+            // the root of what is below one, so that together they are the scale that was asked for.
+            let once = |v: f32| if v < 1.0 { v.max(0.0).sqrt() } else { v };
             // Never fewer than the title's own in a cutscene.
             let least = if self.whole.load(Ordering::Acquire) { 1.0_f32 } else { 0.0 };
-            t.crowd_cap.store((self.effective_crowd_cap() * crowd).max(least).to_bits(), Ordering::Release);
-            t.crowd.store((self.effective_crowd() * crowd).max(least).to_bits(), Ordering::Release);
+            t.crowd_cap.store(once(self.effective_crowd_cap() * crowd).max(least).to_bits(), Ordering::Release);
+            t.crowd.store(once(self.effective_crowd() * crowd).max(least).to_bits(), Ordering::Release);
             t.traffic.store((self.effective_traffic() * traffic).max(least).to_bits(), Ordering::Release);
         }
     }
@@ -175,9 +181,10 @@ pub fn set_hook_targets(
     STATE.set_hook_targets(crowd_cap, crowd, traffic);
 }
 
-/// The part of the crowd and the traffic the heavy scene guard leaves (`crate::guard`).
-pub(crate) fn set_guard(part: f32) {
-    STATE.guard_bits.store(part.clamp(0.0, 1.0).to_bits(), Ordering::Release);
+/// The parts of the people and of the cars the heavy scene guard leaves (`crate::guard`).
+pub(crate) fn set_guard(people: f32, cars: f32) {
+    STATE.guard_people_bits.store(people.clamp(0.0, 1.0).to_bits(), Ordering::Release);
+    STATE.guard_cars_bits.store(cars.clamp(0.0, 1.0).to_bits(), Ordering::Release);
     STATE.sync_targets();
 }
 
@@ -283,8 +290,18 @@ mod tests {
         assert!((bits(&TEST_TRAFFIC) - 0.6).abs() < 1e-6);
 
         state.mark_hooked(true, true);
-        assert!((bits(&TEST_CROWD_CAP) - 0.4).abs() < 1e-6);
-        assert!((bits(&TEST_CROWD) - 0.4).abs() < 1e-6);
+        // The number and the density together: 0.4, not 0.16.
+        assert!((bits(&TEST_CROWD_CAP) * bits(&TEST_CROWD) - 0.4).abs() < 1e-6);
         assert!((bits(&TEST_TRAFFIC) - 0.6).abs() < 1e-6);
+
+        state.guard_people_bits.store(0.6_f32.to_bits(), Ordering::Release);
+        state.sync_targets();
+        assert!((bits(&TEST_CROWD_CAP) * bits(&TEST_CROWD) - 0.24).abs() < 1e-6);
+        assert!((bits(&TEST_TRAFFIC) - 0.6).abs() < 1e-6);
+
+        // Above one the number stays the title's own.
+        state.guard_people_bits.store(1.0_f32.to_bits(), Ordering::Release);
+        state.set_crowd(Some(1.5));
+        assert_eq!((bits(&TEST_CROWD_CAP), bits(&TEST_CROWD)), (1.0, 1.5));
     }
 }

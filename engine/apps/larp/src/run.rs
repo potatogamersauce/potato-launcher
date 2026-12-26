@@ -171,7 +171,7 @@ pub fn run(
 
     // Native PlayStation button prompts (Cross / Circle / Square / Triangle / L1-R2 / Touchpad)
     // and PC Keyboard key-cap prompts:
-    //   LARP_PROMPTS=auto (default), chosen once at start:
+    //   LARP_PROMPTS=auto (default): follows the device used last (`show_buttons_of`), and starts with:
     //     LARP_CONTROLS=mnk                      -> keyboard key caps
     //     a DualSense/DS4 pad is connected       -> PlayStation prompts
     //     LARP_CONTROLS=pad, or an XInput pad    -> stock Xbox prompts
@@ -180,32 +180,31 @@ pub fn run(
     //   LARP_PROMPTS=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
     //   LARP_PROMPTS=xbox: keep stock Xbox prompts
     {
-        let style = match prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref()) {
+        let asked = prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref());
+        let style = match asked {
             PromptsAsked::Auto => auto_prompt_style(),
             PromptsAsked::Xbox => None,
             PromptsAsked::Forced(style) => Some(style),
         };
-        if let Some(style) = style {
-            let label = match style {
-                larp_game::prompts::Style::PlayStation => "PlayStation symbols",
-                larp_game::prompts::Style::KeyCaps => "Keyboard key caps",
-            };
-            
-            // The menu names a pad's buttons as the game does.
-            larp_hle::settings::playstation_buttons(style == larp_game::prompts::Style::PlayStation);
-            if style == larp_game::prompts::Style::KeyCaps
-                && larp_hle::modules::gameinput::mouse::mnk_enabled()
-            {
-                larp_game::prompts::use_bound_keys(
-                    larp_hle::modules::gameinput::mouse::bound_keys(),
-                );
+        // The menu names a pad's buttons as the game does.
+        larp_hle::settings::playstation_buttons(style == Some(larp_game::prompts::Style::PlayStation));
+        if larp_hle::modules::gameinput::mouse::mnk_enabled() {
+            larp_game::prompts::use_bound_keys(larp_hle::modules::gameinput::mouse::bound_keys());
+        }
+        if let Some(b) = build {
+            // SAFETY: the image is mapped and bound, its offsets are its build's, and no title thread runs yet.
+            match unsafe { larp_game::prompts::hook::install(&image, b.key_prompts, style) } {
+                Ok(()) => println!("prompts        {asked:?}, {style:?} first: hook placed"),
+                Err(refused) => println!("prompts        {asked:?}: {refused}"),
             }
-            
-            if let Some(b) = build {
-                match unsafe { larp_game::prompts::hook::install(&image, b.key_prompts, style) } {
-                    Ok(()) => println!("prompts        {label}: hook placed"),
-                    Err(refused) => println!("prompts        {label}: {refused}"),
-                }
+            // A pad's pictures chosen by name say how a pad looks; keys still show while the keyboard is used.
+            let _ = PAD_PICTURES.set(match asked {
+                PromptsAsked::Auto => None,
+                PromptsAsked::Xbox => Some(None),
+                PromptsAsked::Forced(style) => Some(Some(style)),
+            });
+            if asked != PromptsAsked::Forced(larp_game::prompts::Style::KeyCaps) {
+                larp_hle::modules::gameinput::follow_hands(show_buttons_of);
             }
         }
         larp_hle::modules::gameinput::install_dualsense_triggers();
@@ -309,6 +308,10 @@ pub fn run(
     // Direct 1:1 mouse camera (`LARP_MOUSE_CAMERA=direct`), before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::mousehook::install(image.base()) };
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { larp_hle::scriptstick::install(image.base()) };
+    // SAFETY: as above.
+    unsafe { larp_hle::aimassist::install(image.base()) };
     // Keyboard driving and the vehicle camera auto-center switch (both opt-in).
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::vehicle::install(&hash, image.base()) };
@@ -810,7 +813,31 @@ fn prompts_asked(value: Option<&std::ffi::OsStr>) -> PromptsAsked {
     }
 }
 
-/// The prompt style `LARP_PROMPTS=auto` picks, once at start: key caps when
+/// The pictures the player chose for a pad (`Some(None)`: Xbox); `None`: by the pad itself.
+static PAD_PICTURES: std::sync::OnceLock<Option<Option<larp_game::prompts::Style>>> = std::sync::OnceLock::new();
+
+/// Shows the button pictures of what the player has in hand now, in the title and in the menu.
+fn show_buttons_of(hand: larp_hle::modules::gameinput::InHand) {
+    let style = pictures_of(hand, PAD_PICTURES.get().copied().flatten());
+    larp_game::prompts::hook::show(style);
+    larp_hle::settings::playstation_buttons(style == Some(larp_game::prompts::Style::PlayStation));
+}
+
+fn pictures_of(
+    hand: larp_hle::modules::gameinput::InHand,
+    chosen: Option<Option<larp_game::prompts::Style>>,
+) -> Option<larp_game::prompts::Style> {
+    use larp_game::prompts::Style;
+    use larp_hle::modules::gameinput::InHand;
+    match (hand, chosen) {
+        (InHand::Keyboard, _) => Some(Style::KeyCaps),
+        (_, Some(pad)) => pad,
+        (InHand::PlayStation, None) => Some(Style::PlayStation),
+        (InHand::Xbox, None) => None,
+    }
+}
+
+/// The prompt style `LARP_PROMPTS=auto` starts with: key caps when
 /// mouse & keyboard is asked for (`LARP_CONTROLS=mnk`) or no controller is
 /// connected, PlayStation symbols for a DualSense/DS4, else the stock Xbox
 /// prompts (`None`).
@@ -907,6 +934,19 @@ mod prompt_style_tests {
     #[test]
     fn no_controller_shows_key_caps() {
         assert_eq!(pick_prompt_style(ControlsMode::Auto, || false, || false), Some(Style::KeyCaps));
+    }
+
+    #[test]
+    fn pictures_follow_the_hands_and_a_chosen_pad_look() {
+        use super::pictures_of;
+        use larp_hle::modules::gameinput::InHand::{Keyboard, PlayStation, Xbox};
+        for chosen in [None, Some(None), Some(Some(Style::PlayStation))] {
+            assert_eq!(pictures_of(Keyboard, chosen), Some(Style::KeyCaps));
+        }
+        assert_eq!(pictures_of(Xbox, None), None);
+        assert_eq!(pictures_of(PlayStation, None), Some(Style::PlayStation));
+        assert_eq!(pictures_of(Xbox, Some(Some(Style::PlayStation))), Some(Style::PlayStation));
+        assert_eq!(pictures_of(PlayStation, Some(None)), None);
     }
 
     #[test]

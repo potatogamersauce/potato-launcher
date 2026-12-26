@@ -38,9 +38,10 @@ mod stats;
 #[cfg(any(windows, test))]
 mod touchpad;
 
-/// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID.
+/// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID, also one that a
+/// remapper shows the title as an Xbox pad.
 pub fn playstation_pad_present() -> bool {
-    playstation::present()
+    playstation::plugged_in()
 }
 
 /// Whether PlayStation capacitive touchpad world-map navigation should keep
@@ -253,6 +254,23 @@ impl PadState {
                 .iter()
                 .any(|v| v.abs() > 0.25)
     }
+
+    /// Whether the player means this pad: a button, a trigger or a clear push of a stick. A worn
+    /// stick that rests off its middle does not take over from the mouse.
+    fn meant(&self) -> bool {
+        self.buttons != 0
+            || self.left_trigger.max(self.right_trigger) > 0.25
+            || [self.left_x, self.left_y, self.right_x, self.right_y].iter().any(|v| v.abs() > 0.5)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_worn_stick_does_not_take_over_from_the_mouse() {
+    assert!(!PadState { right_x: 0.4, ..Default::default() }.meant());
+    assert!(PadState { right_x: -0.8, ..Default::default() }.meant());
+    assert!(PadState { left_trigger: 0.4, ..Default::default() }.meant());
+    assert!(PadState { buttons: A, ..Default::default() }.meant());
 }
 
 /// A pad of the host's (not the script, not the keyboard) has pressed
@@ -288,8 +306,73 @@ impl PadActivity {
 
 static ACTIVITY: PadActivity = PadActivity::new();
 
+/// What the player has in hand, by the last thing pressed or moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InHand {
+    Keyboard,
+    Xbox,
+    PlayStation,
+}
+
+/// Called with what is in hand when that changes ([`follow_hands`]).
+static HANDS: std::sync::OnceLock<fn(InHand)> = std::sync::OnceLock::new();
+/// 0 not known yet, 1 the keyboard and mouse, 2 a pad.
+static LAST_HANDS: AtomicU32 = AtomicU32::new(0);
+
+/// Tells `changed` whenever the player goes from the keyboard and mouse to a
+/// pad or back, and which kind of pad it is. It runs on a thread of its own:
+/// looking for a PlayStation pad asks Windows for its device list.
+pub fn follow_hands(changed: fn(InHand)) {
+    let _ = HANDS.set(changed);
+}
+
+/// Whether a pad was used last (`false`: the keyboard or mouse); `None`: nothing yet.
+pub fn pad_in_hand() -> Option<bool> {
+    match LAST_HANDS.load(Ordering::Relaxed) {
+        0 => None,
+        hand => Some(hand == 2),
+    }
+}
+
+/// The keyboard or mouse (`pad` false) or a pad was used just now.
+fn in_hand(pad: bool) {
+    let now = if pad { 2 } else { 1 };
+    if LAST_HANDS.load(Ordering::Relaxed) == now {
+        return;
+    }
+    // With both in use at once (a drifting stick beside the keyboard) the
+    // answer changes at most twice a second.
+    static CHANGED: AtomicU64 = AtomicU64::new(0);
+    let at = self::now();
+    let last = CHANGED.load(Ordering::Relaxed);
+    if last != 0 && at.saturating_sub(last) < 500_000 {
+        return;
+    }
+    CHANGED.store(at, Ordering::Relaxed);
+    LAST_HANDS.store(now, Ordering::Relaxed);
+    if HANDS.get().is_none() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("in hand".into()).spawn(|| {
+        // What holds by now: two quick changes end in the later one's answer.
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = lock(&ONE);
+        let hand = match LAST_HANDS.load(Ordering::Relaxed) {
+            2 if playstation::plugged_in() => InHand::PlayStation,
+            2 => InHand::Xbox,
+            _ => InHand::Keyboard,
+        };
+        if let Some(changed) = HANDS.get() {
+            changed(hand);
+        }
+    });
+}
+
 /// Both native HID and packet-based backends reach this before any keyboard mapping.
 fn observe_host_pad(slot: usize, pad: &PadState) {
+    if pad.meant() {
+        in_hand(true);
+    }
     if ACTIVITY.observe(slot, pad, now()) {
         #[cfg(windows)]
         mouse::on_controller_gesture();
@@ -537,6 +620,9 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
         .iter()
         .filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk))
         .fold(0, |all, (_, action)| all | action);
+    if mouse::first_person_held(keys) {
+        held |= menu::FIRST_PERSON;
+    }
     for pad in pads.iter().flatten() {
         // Controller toggle for the F10 settings menu (Issue #32):
         // View + Menu (Back+Start / Create+Options) or LB + RB + View.
@@ -1044,6 +1130,9 @@ impl State {
             mouse::discard_motion();
         }
         let typed = if mapped { fallback(&keys) } else { PadState::default() };
+        if mapped && (typed.pressed() || !keys.is_empty()) {
+            in_hand(false);
+        }
         let capture = mapped && mouse::mouse_captured();
         let fallback = (!any_pad).then(PadState::default);
         for (slot, pad) in pads.into_iter().chain([fallback]).enumerate() {

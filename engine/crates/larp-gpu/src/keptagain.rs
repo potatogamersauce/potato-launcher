@@ -187,6 +187,9 @@ pub(crate) fn second() {
         }
         *t = std::time::Instant::now();
     }
+    if let Some(times) = crate::mips::load_times() {
+        tracing::info!("texture levels, from the game's request until they show: {times}");
+    }
     let c: [u64; 6] = std::array::from_fn(|i| COUNTS[i].load(Relaxed));
     let d: [u64; 6] = std::array::from_fn(|i| c[i] - WAS[i].swap(c[i], Relaxed));
     if c[DROPS] == 0 {

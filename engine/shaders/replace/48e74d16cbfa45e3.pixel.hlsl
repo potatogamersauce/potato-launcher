@@ -1039,6 +1039,9 @@ PSOut main(float4 sv_pos : SV_Position) {
 
     float3 ibl_spec_raw = open_tex2d_f(t0, 0x0720u).SampleLevel(s4, uv_scr, 0.0f).xyz;
     float3 ibl_s_sc = c_2a0.x * ibl_spec_raw;
+#ifdef POTATO_NO_RAYS
+    ibl_s_sc = potato_indoor_mirror(((open_tex2d_u(t0, 0x06c0u).Load(int3(px_u, py_u, 0)).y >> 3u) & 1u) != 0u, ibl_s_sc, c_2a0.y);
+#endif
     float  ibl_s_lm = mad(asfloat(0x3d93a92au), ibl_s_sc.z, mad(asfloat(0x3e59999au), ibl_s_sc.x, asfloat(0x3f372474u) * ibl_s_sc.y));
     float3 ibl_s_ds = mad(desat_w, ibl_s_lm - ibl_s_sc, ibl_s_sc);
 

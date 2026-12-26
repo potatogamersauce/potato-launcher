@@ -43,6 +43,8 @@ pub mod rainfix;
 pub mod rainrange;
 pub mod runtime;
 pub mod screenfx;
+pub mod aimassist;
+pub mod scriptstick;
 pub mod mapmouse;
 pub mod settings;
 pub mod spatial_fallback;

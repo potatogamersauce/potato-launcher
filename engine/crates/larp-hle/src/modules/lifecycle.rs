@@ -294,29 +294,33 @@ fn hook(hwnd: HWND) {
     detach_ime(hwnd);
 }
 
-/// The title's main window is made unseen (`seen`: it was to be visible at once), gets a black
-/// ground, the game's name and the program's icon, and is shown then: before the first picture it
+/// The title's main window gets a black ground, Potato's name and the program's icon; one that
+/// was to be visible at once (`seen`) is made unseen and shown then: before the first picture it
 /// was an empty white window with the title's working name and no icon.
 fn dress(hwnd: HWND, parent: HWND, seen: u32) {
-    if hwnd.is_null() || !parent.is_null() || seen == 0 {
+    if hwnd.is_null() || !parent.is_null() {
         return;
     }
-    let name: Vec<u16> = "Grand Theft Auto VI\0".encode_utf16().collect();
+    let name: Vec<u16> = "Potato\0".encode_utf16().collect();
     // SAFETY: a window this thread just made, a NUL-terminated name, a stock brush and icons that
     // live as long as the program.
     unsafe {
         let black = windows_sys::Win32::Graphics::Gdi::GetStockObject(windows_sys::Win32::Graphics::Gdi::BLACK_BRUSH);
         wm::SetClassLongPtrW(hwnd, wm::GCLP_HBRBACKGROUND, black as isize);
         let program = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
-        for (which, side) in [(wm::ICON_BIG, 32), (wm::ICON_SMALL, 16)] {
+        for (which, class, side) in [(wm::ICON_BIG, wm::GCLP_HICON, 32), (wm::ICON_SMALL, wm::GCLP_HICONSM, 16)] {
             // The icon the build puts in (`apps/larp/build.rs`), number 1.
             let icon = wm::LoadImageW(program, 1 as PCWSTR, wm::IMAGE_ICON, side, side, wm::LR_SHARED);
             if !icon.is_null() {
-                wm::SendMessageW(hwnd, wm::WM_SETICON, which as usize, icon as isize);
+                // Past the title's own procedure, which need not know the message, and for its class.
+                wm::DefWindowProcW(hwnd, wm::WM_SETICON, which as usize, icon as isize);
+                wm::SetClassLongPtrW(hwnd, class, icon as isize);
             }
         }
         wm::SetWindowTextW(hwnd, name.as_ptr());
-        wm::ShowWindow(hwnd, wm::SW_SHOW);
+        if seen != 0 {
+            wm::ShowWindow(hwnd, wm::SW_SHOW);
+        }
     }
 }
 
