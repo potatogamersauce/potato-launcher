@@ -266,7 +266,34 @@ fn stands_in() -> bool {
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
 /// can generate, else FSR where it can. FSR also stands in for a DLSS that
 /// cannot generate ([`stands_in`]).
+///
+/// Where more than one frame is asked for to each of the title's and that one makes only one, the layer's
+/// own generator takes over: it makes up to five on any card (Potato, 2026-12-27; it ran at 2x before,
+/// whatever was chosen).
 fn chosen() -> Generator {
+    let named = named();
+    let most = offered_by(named).unwrap_or(0);
+    if takes_over(named, ASKED.load(Relaxed), most, can(Generator::Mvfg)) { Generator::Mvfg } else { named }
+}
+
+/// Whether MVFG generates in the place of `named`, which makes `most`, with `asked` asked for.
+fn takes_over(named: Generator, asked: u32, most: u32, mvfg: bool) -> bool {
+    named != Generator::Mvfg && asked > 1 && most <= 1 && mvfg
+}
+
+#[cfg(test)]
+#[test]
+fn more_than_one_generated_frame_goes_to_the_generator_that_makes_them() {
+    assert!(takes_over(Generator::Fsr, 2, 1, true), "FSR at 3x");
+    assert!(takes_over(Generator::Dlss, 3, 0, true), "DLSS on a card without it, at 4x");
+    assert!(!takes_over(Generator::Fsr, 1, 1, true), "2x stays with FSR");
+    assert!(!takes_over(Generator::Dlss, 5, 3, true), "DLSS at its own most");
+    assert!(!takes_over(Generator::Fsr, 3, 1, false), "MVFG given up");
+    assert!(!takes_over(Generator::Mvfg, 3, 5, true));
+}
+
+/// [`chosen`], whatever count is asked for.
+fn named() -> Generator {
     match ASKED_GENERATOR.load(Relaxed) {
         1 if stands_in() => Generator::Fsr,
         1 => Generator::Dlss,
@@ -333,6 +360,9 @@ pub fn status() -> String {
     if crate::xefg::presents() {
         let cap_note = match crate::xefg::capped() {
             Some((req, cap)) => format!(" ({req}x requested; Intel caps XeSS FG at {cap}x on non-Intel GPUs - 3x/4x require Intel Arc)"),
+            None if asked() > 1 && asked_xess_multiplier() > crate::xefg::status().map_or(2, |(_, shown)| shown) => {
+                format!(" ({}x after a restart, by MVFG where the card is not Intel's)", asked() + 1)
+            }
             None => String::new(),
         };
         return match crate::xefg::status() {
@@ -346,8 +376,8 @@ pub fn status() -> String {
     if asked == 0 {
         return String::new();
     }
-    if ASKED_GENERATOR.load(Relaxed) == 5 {
-        return "XeSS frame generation is unavailable. Enable it at startup with libxess_fg.dll and libxell.dll installed.".to_owned();
+    if ASKED_GENERATOR.load(Relaxed) == 5 && chosen() != Generator::Mvfg {
+        return "XeSS frame generation starts with the game: restart the game to use it.".to_owned();
     }
     if let Some(said) = crate::slfg::status() {
         return said;
@@ -372,7 +402,9 @@ pub fn status() -> String {
             Generator::Ditto => larp_core::i18n::format("status.fg_ditto_active", &[&count, &(count + 1)]),
         }
     };
-    if stands_in() {
+    if generator == Generator::Mvfg && ASKED_GENERATOR.load(Relaxed) != 3 {
+        said.push_str(" The chosen generator makes only 2x on this card, so MVFG does it here.");
+    } else if stands_in() {
         said.push_str(" DLSS frame generation needs an RTX 40 or newer card and a current driver, so FSR does it here.");
     }
     if asked > most {

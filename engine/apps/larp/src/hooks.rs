@@ -3560,7 +3560,9 @@ fn apply_runtime_pongo_clamps(trigger: &str) {
             // 1. Sub-integer `small_cull_threshold` (`0x14684984C`, stock 1.0 -> 1.35 / 1.50).
             let sc_ptr = (base + 0x684_984C) as *mut f32;
             let sc_cur = sc_ptr.read_unaligned();
-            if (sc_cur - 1.0).abs() < 0.05 || (sc_cur - want_small_cull).abs() < 0.01 {
+            if !larp_hle::guard::own("small_cull_threshold")
+                && ((sc_cur - 1.0).abs() < 0.05 || (sc_cur - want_small_cull).abs() < 0.01)
+            {
                 sc_ptr.write_unaligned(want_small_cull);
                 small_cull_ok = true;
             }

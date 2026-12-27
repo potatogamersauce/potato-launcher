@@ -27,6 +27,8 @@ class Runner
     public static string Problem(string mode)
     {
         if (!File.Exists(App.GameExe)) return "The game was not found in:\n" + App.Shown(App.GameDir) + "\n\nChoose the game folder in Setup.";
+        var gone = GameFiles.Missing(true); if (gone.Count > 0) return "The game folder is not complete. Missing: " + GameFiles.List(gone) + ".\n\nCopy the game again in full.";
+        var card = Hardware.Best(); if (card != null && card.Asked && !card.MeshShaders) return "The game cannot run on the " + card.Name + ": it lacks mesh shaders, or its driver is too old to offer them. It needs a GTX 16, RTX, RX 6000 or Arc card or newer. If yours is one of these, update its driver.";
         string home = App.RunDir(mode);
         foreach (var need in new[] { App.EngineExe(mode), Path.Combine(home, @"D3D12\D3D12Core.dll"), App.ShaderDir(mode) })
             if (!File.Exists(need) && !Directory.Exists(need)) return "A Potato file is missing:\n" + need;
@@ -69,15 +71,18 @@ class Runner
         if (App.NoRays(mode)) env["LARP_RT_OFF"] = "1"; // SoftwareRTMode
         // Below this many frames a second far and small things are thinned until the scene is light again.
         string floor = App.Get("game", "keep_fps", "auto"); env["LARP_FLOOR_FPS"] = floor != "auto" ? floor : mode == "high" ? "22" : mode == "ultra" ? "28" : mode == "performance" ? "20" : "18";
+        string own = GameSettings.Own(); if (own != "") env["LARP_OWN_CHOICES"] = own; // the player's own values stay as they are
         env["LARP_RESTART_FILE"] = AgainFile; env["LARP_ONLY_DRAWN"] = "1";
 
-        // XeSS frame generation is chosen before the engine reads settings.ini.
+        // XeSS frame generation is chosen before the engine reads settings.ini. Off Intel's cards it makes only 2x: from 3x on the engine's own generator (MVFG) does it.
         var ini = IniFile.Load(GameSettings.FilePath, false); string fg = ini.Get(null, "frame_generation") ?? "off";
-        if (ini.Get(null, "frame_generator") == "xess" && fg != "off") env["LARP_XESS_FG"] = fg.TrimEnd('x');
+        if (ini.Get(null, "frame_generator") == "xess" && fg != "off") env["LARP_XESS_FG"] = fg == "2x" || (Hardware.Best() != null && Hardware.Best().Intel) ? fg.TrimEnd('x') : "off";
         // Without Reflex the driver's own low latency mode holds back each picture XeSS presents, and the card waits.
         env["LARP_REFLEX_WITH_XEFG"] = "1";
         foreach (var kv in App.Config.Items("fast").Concat(App.Config.Items(mode)))
             if (Regex.IsMatch(kv.Key, "^(LARP|MIMALLOC)_")) { if (kv.Value == "") env.Remove(kv.Key); else env[kv.Key] = kv.Value; }
+        env.Remove("LARP_ANR");
+        if (Parts.AnrOn && !Parts.AnrMissing && fg != "off") { env["LARP_OPTISCALER"] = "1"; env["LARP_OPTISCALER_PATH"] = Parts.AnrDir; env["LARP_FRAME_GENERATOR"] = "dlss"; env["LARP_XESS_FG"] = "off"; env.Remove("LARP_STREAMLINE_DIR"); } // ANR answers the game's DLSS frame generation
         env.Remove("LARP_TWINS_LOW"); // a setting until 5.0.4: it halved the frame rate on 4 GB cards once the map had been open
         return env;
     }
@@ -98,11 +103,11 @@ class Runner
             App.Log("ended code=0x" + ExitCode.ToString("X8") + " after " + (int)ran.TotalSeconds + " s");
             Live.Update(); if (Live.Samples.Count(s => s.Playing) > 10 && Live.ShadersLeft < 20) Shaders.Mark(mode);
             try { if (File.Exists(AgainFile)) { Again = true; File.Delete(AgainFile); App.Log("restart asked in the game's menu"); } } catch (IOException) { }
-            string wrong = ExitCode == 0 || Killed || Again ? null : ran.TotalSeconds < 120
+            string known = null, wrong = ExitCode == 0 || Killed || Again ? null : ran.TotalSeconds < 120
                 ? "The game closed while it was starting (code 0x" + ExitCode.ToString("X8") + ")." : "The game stopped by itself (code 0x" + ExitCode.ToString("X8") + "). Your last autosave is kept.";
             if (wrong != null && (ExitCode >= 0xC0000000 || ExitCode == Stopped) && ExitCode != uint.MaxValue)
             {
-                bool mods = !NoMods && App.Get("potato", "mods_folder", "") != ""; string mod = null, where = FaultIn(ProcessId, Began), own = LastFault(LogPath, ExitCode, out mod); where = where ?? own;
+                bool mods = !NoMods && App.Get("potato", "mods_folder", "") != ""; string mod = null, where = FaultIn(ProcessId, Began), own = LastFault(LogPath, ExitCode, out mod); where = where ?? own; known = where;
                 App.Log("stopped in " + (where ?? "an unknown file (no record)") + (mod == null ? "" : ", mod " + mod) + ", mods " + (mods ? "on" : "off"));
                 if (where != null) wrong += " It happened in " + where + (where.StartsWith("nvwgf2um", StringComparison.OrdinalIgnoreCase) ? ", which is NVIDIA's driver." : ".");
                 if (ExitCode == Stopped) wrong += " The game stopped itself because something in it was not as it expects.";
@@ -111,6 +116,7 @@ class Runner
                 ModsSuspected = mods && !shortOf && (mod != null || ExitCode == Stopped);
                 if (ModsSuspected) wrong += mod != null ? " The mod " + mod + " was part of it." : " Mods that change the game while it runs can cause this.";
             }
+            if (wrong != null) { string why = Reasons.Of(ExitCode, known, LogPath); if (why != null) { wrong += " " + why; ModsSuspected = false; App.Log("reason: " + why); } }
             NoMods = false;
             var e = Ended; if (e != null) e(this, wrong);
         }) { IsBackground = true, Name = "game" }.Start();

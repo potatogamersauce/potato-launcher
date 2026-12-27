@@ -1,4 +1,4 @@
-POTATO 5.0.5 - Xbox Series compatibility launcher and engine, tuned for graphics cards with 4 GB
+POTATO 5.0.6 - Xbox Series compatibility launcher and engine, tuned for graphics cards with 4 GB
 Made by Alyong
 
 START

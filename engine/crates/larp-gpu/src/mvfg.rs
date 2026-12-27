@@ -67,7 +67,7 @@ const F_HDR: u32 = 2;
 const F_SHOW_B: u32 = 4;
 
 /// The rules turned off for comparing, as the shader's flag bits: `LARP_MVFG_OFF`, names separated by commas
-/// (nogap, noedge, noshade, nocore, noboth, nofringe), and `mvflip` for vectors that point the other way.
+/// (nogap, noedge, noshade, nocore, noboth, nofringe, nopin, nonone), and `mvflip` for vectors that point the other way.
 fn switches() -> u32 {
     static FLAGS: OnceLock<u32> = OnceLock::new();
     *FLAGS.get_or_init(|| {
@@ -81,6 +81,8 @@ fn switches() -> u32 {
                 "nocore" => 64,
                 "noboth" => 128,
                 "mvflip" => 256,
+                "nopin" => 512,
+                "nonone" => 1024,
                 "nofringe" => 0x8000_0000,
                 _ => 0,
             };
@@ -325,7 +327,7 @@ fn texture_desc(size: [u32; 2], format: DXGI_FORMAT, flags: D3D12_RESOURCE_FLAGS
 const HISTORY_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
 /// A format a shader can read a texture of `format` through: depth formats and typeless ones by their data.
-fn read_format(format: DXGI_FORMAT) -> DXGI_FORMAT {
+pub(crate) fn read_format(format: DXGI_FORMAT) -> DXGI_FORMAT {
     match format {
         DXGI_FORMAT_D32_FLOAT | DXGI_FORMAT_R32_TYPELESS => DXGI_FORMAT_R32_FLOAT,
         DXGI_FORMAT_D32_FLOAT_S8X24_UINT | DXGI_FORMAT_R32G8X24_TYPELESS => DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,

@@ -16,7 +16,7 @@ using System.Web.Script.Serialization;
 static class App
 {
     public const string TitleId = "7952987A";
-    public static string Root, Version = "5.0.5";
+    public static string Root, Version = "5.0.6";
     public static IniFile Config;      // potato.ini
     public static bool Quiet;
 
@@ -28,13 +28,13 @@ static class App
     public static readonly string[] Modes = { "performance", "balanced", "high", "ultra" };
     public static string Mode { get { var m = Get("potato", "mode", "balanced").ToLowerInvariant(); return Modes.Contains(m) ? m : "balanced"; } }
     /// The modes share one store of shaders. Those for light and shadow differ by ray tracing, so there are two sets to prepare.
-    public static string[] Stores { get { return NoRays("performance") ? new[] { "balanced", "performance" } : new[] { "balanced" }; } }
+    public static string[] Stores { get { return NoRays("balanced") ? new[] { "performance" } : NoRays("performance") ? new[] { "balanced", "performance" } : new[] { "balanced" }; } }
     public static string Store(string mode) { return NoRays(mode) ? "performance" : "balanced"; }
-    /// auto, on or off: ray tracing left out in the Performance mode. The other modes never look at it.
+    /// auto, on or off: ray tracing left out in the Performance mode. The other modes only leave it out on a card that cannot do it.
     public static string SoftwareRt { get { string v = Get("game", "SoftwareRTMode", "auto").Trim().ToLowerInvariant(); return v == "on" || v == "off" ? v : "auto"; } }
-    /// Whether every ray misses in this mode: only in Performance, on a card that cannot trace rays (whatever is chosen, as it could
-    /// not run otherwise), or when it was switched on. A card that could not be asked counts as one that cannot.
-    public static bool NoRays(string mode) { if (mode != "performance") return false; var c = Hardware.Best(); return SoftwareRt == "on" || c == null || !c.Asked || !c.RayTracing; }
+    /// Whether every ray misses in this mode: always on a card that cannot trace rays (whatever is chosen, as it could
+    /// not run otherwise), on others only in Performance when it was switched on, or when the card could not be asked.
+    public static bool NoRays(string mode) { var c = Hardware.Best(); if (c != null && c.Asked && !c.RayTracing) return true; return mode == "performance" && (SoftwareRt == "on" || c == null || !c.Asked); }
     /// Before version 5 the modes were quality, speed and stable.
     public static void Upgrade()
     {
@@ -300,6 +300,14 @@ static class GameSettings
     static bool Free(string k) { return k == "frame_generation" || k == "frame_generator" || k == "rain_fix" || k == "first_person"; } // chosen on their own, so a look leaves them alone
     /// The look in use: "faster", "card" or "sharper". Null when the settings are the player's own.
     public static string Look() { foreach (var k in new[] { "card", "faster", "sharper" }) { var f = Made(k == "card" ? null : k); if (f.Items(null).All(kv => Free(kv.Key) || string.Equals(file.Get(null, kv.Key), kv.Value, StringComparison.OrdinalIgnoreCase))) return k; } return null; }
+    /// The settings the player chose by hand: they differ from what Potato has for this card and are not one of its looks.
+    /// The engine leaves these alone when it thins a heavy scene, so what is set here is what is seen.
+    public static string Own()
+    {
+        file = IniFile.Load(FilePath, false); if (Look() != null) return "";
+        var made = Made(null); Func<string, string> show = v => v ?? "default";
+        return string.Join(",", Catalog.All.Where(s => s.Store == null && !Free(s.A.k) && From(file, s) != null && !string.Equals(show(From(file, s)), show(From(made, s)), StringComparison.OrdinalIgnoreCase)).Select(s => s.A.k));
+    }
     public static void Restore(string kind = null)
     {
         Keep(); var old = file; file = Made(kind); file.Path = FilePath;

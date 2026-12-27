@@ -384,6 +384,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::FilterStrength => parse_scale_env(&text, 0.0, 1.0),
         Target::FilterVibrance => parse_scale_env(&text, -0.20, 0.40),
         Target::LightGlow => parse_scale_env(&text, 0.0, 1.0),
+        Target::DistanceBlur => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         Target::FilterContrast => parse_scale_env(&text, -0.15, 0.25),
         Target::FilterSharpen => match text.trim() {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
@@ -438,6 +439,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::ColorFilter => larp_gpu::planes::ask_color_filter(value.unwrap_or(0.0) as u32),
         Target::FilterStrength => larp_gpu::planes::ask_filter_strength(value.unwrap_or(1.0)),
         Target::FilterVibrance => larp_gpu::planes::ask_filter_vibrance(value.unwrap_or(0.0)),
+        Target::DistanceBlur => larp_gpu::farblur::ask(value.unwrap_or(0.0)),
         Target::LightGlow => crate::screenfx::set_glow(value.map_or(crate::screenfx::GLOW, |v| v as f32)),
         Target::FilterContrast => larp_gpu::planes::ask_filter_contrast(value.unwrap_or(0.0)),
         Target::FilterSharpen => larp_gpu::planes::ask_filter_sharpen(value.unwrap_or(0.0)),
@@ -487,6 +489,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameGeneration => larp_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
         Target::Sharpening => larp_gpu::sharpen::status(),
+        Target::DistanceBlur => larp_gpu::farblur::status(),
         Target::Exposure => larp_gpu::planes::exposure_status(),
         Target::HudPlacement | Target::HudScale => String::new(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
@@ -1093,6 +1096,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FilterStrength
             | Target::FilterVibrance
             | Target::LightGlow
+            | Target::DistanceBlur
             | Target::FilterContrast
             | Target::FilterSharpen
             | Target::RayReconstruction
@@ -1152,6 +1156,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FilterStrength
             | Target::FilterVibrance
             | Target::LightGlow
+            | Target::DistanceBlur
             | Target::FilterContrast
             | Target::FilterSharpen
             | Target::RayReconstruction
@@ -1179,7 +1184,7 @@ fn guarded(o: &Opt, written: Option<f64>) -> Option<f64> {
         return Some(v);
     }
     let step = crate::guard::step();
-    if step == 0 {
+    if step == 0 || crate::guard::own(o.def.key) {
         return written;
     }
     match written.or(o.title) {
@@ -1282,7 +1287,7 @@ pub unsafe fn applying(block: *mut u8) {
     );
     let mut ours = Vec::new();
     for o in &mut s.opts {
-        let eff_written = if extreme_tune && o.def.key == "object_detail_distance" {
+        let eff_written = if extreme_tune && o.def.key == "object_detail_distance" && !crate::guard::own(o.def.key) {
             Some(0.60)
         } else if alpha_trans_low && o.def.key == "alpha_transmission" {
             Some(0.0)

@@ -74,6 +74,8 @@ pub enum Target {
     ScreenEffect(u8),
     /// The strength of the glow around bright lights (`larp_hle::screenfx`), a factor on the title's.
     LightGlow,
+    /// The soft blur of what is far away (`larp_gpu::farblur`): 0 off to 3 strong.
+    DistanceBlur,
     /// Live Depth of Field toggle (`larp_gpu::dof`): 0 off, 1 on.
     DepthOfField,
     /// Built-in Game Filter preset (`larp_gpu::planes`): 0 off, 1..=7 curated film presets.
@@ -118,7 +120,7 @@ impl Target {
             Target::FirstPerson => Some("off"),
             Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
             Target::ScreenEffect(_) | Target::DepthOfField | Target::RainFix => Some("on"),
-            Target::ColorFilter | Target::FilterSharpen | Target::RayReconstruction => Some("off"),
+            Target::ColorFilter | Target::FilterSharpen | Target::RayReconstruction | Target::DistanceBlur => Some("off"),
             Target::RayReconstructionPreset => Some("F"),
             Target::FilterStrength => Some("100%"),
             Target::FilterVibrance | Target::FilterContrast => Some("0%"),
@@ -149,6 +151,7 @@ impl Target {
             | Target::TrafficDensity
             | Target::ScreenEffect(_)
             | Target::LightGlow
+            | Target::DistanceBlur
             | Target::DepthOfField
             | Target::ColorFilter
             | Target::FilterStrength
@@ -572,7 +575,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames: one to five to each (2x to 6x; FSR and DittoSR make one). Needs DLSS, FSR or DittoSR upscaling.",
+        about: "Pictures generated between the title's frames: one to five to each (2x to 6x). XeSS (off Intel cards), FSR and DittoSR make one; from 3x on MVFG takes over from them. Needs DLSS, FSR or DittoSR upscaling.",
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0), c("5x", 4.0), c("6x", 5.0)],
         when: When::Now,
@@ -704,6 +707,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_DOF"),
+    },
+    Setting {
+        key: "distance_blur",
+        page: Page::Picture,
+        label: "Distance blur",
+        about: "Softens trees, signs and houses far away, like a camera does, so they look clean instead of grainy. People and cars near you stay sharp. Takes effect immediately.",
+        target: Target::DistanceBlur,
+        choices: &[c("off", 0.0), c("light", 1.0), c("medium", 2.0), c("strong", 3.0)],
+        when: When::Now,
+        env: Some("LARP_DISTANCE_BLUR"),
     },
     Setting {
         key: "vignette",

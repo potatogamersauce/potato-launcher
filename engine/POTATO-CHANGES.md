@@ -189,3 +189,13 @@ else; the unchanged originals are beside them. Their licences are in `licences/`
 - 2026-12-26, missing models, `pager.rs`: a title that is refused memory for streamed models and textures gets more, up to
   1 GB over the budget set for the card, and gives it back when calm (`LARP_STREAM_RELIEF=0`: not). A budget set at launch
   never moved: after 17 minutes on 4 GB up to 9,234 requests a minute were refused.
+- 2026-12-27, flicker while driving, `sharpen.rs`: while the view moves, NVIDIA Image Scaling no longer takes a pixel past the
+  darkest and brightest of its neighbourhood. It made single grains of the road brighter, other ones in every frame, which
+  crawled in a moving car's shadow. The sharpening goes down to half while moving without frame generation too. A still picture is sharpened as before.
+- 2026-12-27, frame generation, `mvfg.hlsl`, `mvfg.rs`: MVFG fills pinholes, takes the frame that shows the background where
+  neither frame has the generated place, and keeps still shadows whole: cars left a second wheel and pieces beside them.
+  `LARP_MVFG_OFF=nopin,nonone` leaves the first two out. From 3x on MVFG takes over from a generator that makes only 2x.
+  For XeSS that needs `LARP_XESS_FG=off` from the launcher (`xefg.rs`), since its swap chain is chosen at the start.
+- 2026-12-27, look, `farblur.rs` (new), settings: "Distance blur" softens what is far away (`LARP_DISTANCE_BLUR`, 0 to 3).
+- 2026-12-27, settings, `guard.rs`, `settings.rs`, `settings/menu.rs`, `apps/larp/src/hooks.rs`: the heavy scene guard leaves the
+  options the player chose by hand alone (`LARP_OWN_CHOICES`, a list of option names, and what is changed in the menu).

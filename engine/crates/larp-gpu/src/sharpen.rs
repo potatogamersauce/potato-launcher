@@ -17,7 +17,7 @@
 //! # The pass ([`record`])
 //!
 //! NVIDIA's sources (Image Scaling SDK 1.0.3, MIT: `nis/LICENSE.txt`),
-//! unchanged, `NVSharpen` with the options NVIDIA's `NISOptimizer` gives
+//! with one limit of ours put in ([`USM_WITHIN`]), `NVSharpen` with the options NVIDIA's `NISOptimizer` gives
 //! sharpening alone on its own cards (DLSS runs on no other), compiled by
 //! `D3DCompile` at the first pass (`crate::host::compile`, cs_5_1; NIS's
 //! HLSL 5 path takes both compilers it may be, Microsoft's and Wine's
@@ -75,7 +75,7 @@ pub fn strength() -> f32 {
     f32::from_bits(ASKED.load(Relaxed))
 }
 
-/// The share of the strength left, in percent, while the view moves fast and frames are generated
+/// The share of the strength left, in percent, while the view moves fast
 /// (`LARP_SHARPEN_MOVING`, 0 to 100, 50 unset; 100: always the whole strength).
 ///
 /// A generated frame is put together from moved pixels, which smooths the finest grain away, and the
@@ -108,24 +108,48 @@ fn movement(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> f32 {
     if !speed.is_finite() || along < 0.5 || metres > 20.0 { 0.0 } else { speed.min(1.0) }
 }
 
-/// The strength for the frame being upscaled: [`strength`], less while the view moves and frames are
-/// generated ([`moving_share`]). Called once a frame, by the upscaler that sharpens it.
+/// The strength for the frame being upscaled: [`strength`], less while the view moves
+/// ([`moving_share`]). Called once a frame, by the upscaler that sharpens it.
 pub(crate) fn strength_now() -> f32 {
+    strength_and_speed().0
+}
+
+/// [`strength_now`], and how fast the view moves (0 still, 1 fast). (Potato)
+fn strength_and_speed() -> (f32, f32) {
     struct Seen {
         camera: [[f32; 4]; 4],
         speed: f32,
     }
     static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
     let whole = strength();
-    if whole <= 0.0 || moving_share() >= 1.0 || !(crate::xefg::presents() || crate::dlssfg::generated_each() > 0) {
-        return whole;
+    if whole <= 0.0 {
+        return (whole, 0.0);
     }
-    let Some(camera) = crate::dlssfg::camera_now() else { return whole };
+    let Some(camera) = crate::dlssfg::camera_now() else { return (whole, 0.0) };
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     let speed = seen.as_ref().map_or(0.0, |last| last.speed + (movement(&last.camera, &camera) - last.speed) * FOLLOW);
     *seen = Some(Seen { camera, speed });
-    whole * (1.0 - speed * (1.0 - moving_share()))
+    (whole * (1.0 - speed * (1.0 - moving_share())), speed)
 }
+
+/// What is ours in NIS: while the view moves (its first spare constant, 0 to 1) a pixel is not taken past the
+/// darkest and brightest of its neighbourhood. Edges are as steep as before; single bright grains in a dark
+/// place, other ones in every frame, are not made brighter still. They crawled over the road in the shadow of
+/// a moving car (3.0 % of its pixels, 0.01 % without sharpening). (Potato)
+const USM: &str = "const NVF usmY = (dirUSM.x * w.x + dirUSM.y * w.y + dirUSM.z * w.z + dirUSM.w * w.w);";
+const USM_WITHIN: &str = "NVF usmY = (dirUSM.x * w.x + dirUSM.y * w.y + dirUSM.z * w.z + dirUSM.w * w.w);
+        NVF nearLo = p[2][2], nearHi = p[2][2];
+        NIS_UNROLL
+        for (NVI a = 1; a < 4; ++a)
+        {
+            NIS_UNROLL
+            for (NVI b = 1; b < 4; ++b)
+            {
+                nearLo = min(nearLo, p[a][b]);
+                nearHi = max(nearHi, p[a][b]);
+            }
+        }
+        usmY = lerp(usmY, clamp(usmY, nearLo - p[2][2], nearHi - p[2][2]), saturate(reserved0));";
 
 #[cfg(test)]
 #[test]
@@ -142,6 +166,15 @@ fn the_view_is_still_moves_and_cuts() {
     assert_eq!(movement(&at(0.0, 0.0), &at(0.0, 500.0)), 0.0, "another place");
     assert_eq!(movement(&at(0.0, 0.0), &at(180.0, 0.0)), 0.0, "a cut");
     assert_eq!(movement(&at(0.0, 0.0), &[[f32::NAN; 4]; 4]), 0.0);
+}
+
+#[cfg(test)]
+#[test]
+fn our_limit_is_in_the_sharpening_shader() {
+    assert_eq!(NIS_SCALER.matches(USM).count(), 1);
+    for hdr in [false, true] {
+        assert_eq!(source(hdr).matches("saturate(reserved0)").count(), 1);
+    }
 }
 
 const NIS_MAIN: &str = include_str!("nis/NIS_Main.hlsl");
@@ -263,7 +296,7 @@ fn source(hdr: bool) -> String {
         u8::from(hdr),
         u8::from(!hdr)
     );
-    options + &NIS_MAIN.replacen("#include \"NIS_Scaler.h\"", NIS_SCALER, 1)
+    options + &NIS_MAIN.replacen("#include \"NIS_Scaler.h\"", &NIS_SCALER.replacen(USM, USM_WITHIN, 1), 1)
 }
 
 /// What the pass records with: the heap of its views, the root signature,
@@ -450,6 +483,12 @@ impl Pass {
     }
 }
 
+/// Our copy texture for an output of `desc`, for a pass behind this one ([`crate::farblur`]): it rests in the
+/// common layout, and what this pass put there has been read by then.
+pub(crate) fn scratch(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC, hdr: bool) -> Option<ID3D12Resource> {
+    pass(device)?.copy(device, desc, hdr)
+}
+
 /// Whether shaders on the host can sample `format` and store to it through
 /// a typed unordered access view.
 fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
@@ -472,7 +511,7 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
 pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, output: *mut c_void, hdr: bool) {
     LAST_DLSS.store(crate::frame::current().max(1), Relaxed);
     HDR.store(hdr, Relaxed);
-    let strength = strength_now();
+    let (strength, speed) = strength_and_speed();
     if strength <= 0.0 || GIVEN_UP.get().is_some() {
         return;
     }
@@ -486,7 +525,8 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, output: *m
     let desc = unsafe { output.GetDesc() };
     let Some(copy) = pass.copy(&host.device, &desc, hdr) else { return };
     let (width, height) = (desc.Width as u32, desc.Height);
-    let constants = config(strength, width, height, hdr);
+    let mut constants = config(strength, width, height, hdr);
+    constants.reserved[0] = speed;
     let slot = pass.next.fetch_add(1, Relaxed) % (VIEWS / 2) * 2;
     let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + at) * pass.step) as usize };
     let read = D3D12_SHADER_RESOURCE_VIEW_DESC {

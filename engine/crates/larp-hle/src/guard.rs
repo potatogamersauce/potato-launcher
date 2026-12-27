@@ -52,6 +52,41 @@ pub fn thinned(key: &str, step: u8, now: f64) -> Option<f64> {
     }
 }
 
+/// The options the player chose by hand: the launcher's list (`LARP_OWN_CHOICES=<key>,<key>`) and
+/// what was changed in the menu since. The guard leaves these alone, so that what is set is what
+/// is seen: it had taken 40 % of the people and half of the cars back from whoever plays below
+/// its frame rate all the time.
+static OWN: std::sync::LazyLock<Mutex<std::collections::BTreeSet<String>>> = std::sync::LazyLock::new(|| {
+    let given = std::env::var("LARP_OWN_CHOICES").unwrap_or_default();
+    Mutex::new(own_list(&given))
+});
+
+fn own_list(text: &str) -> std::collections::BTreeSet<String> {
+    text.split(',').map(str::trim).filter(|k| !k.is_empty()).map(str::to_owned).collect()
+}
+
+/// Whether the player chose this option by hand.
+pub fn own(key: &str) -> bool {
+    OWN.lock().unwrap_or_else(|e| e.into_inner()).contains(key)
+}
+
+/// The player changed an option in the menu (`chosen`), or gave it back to the title.
+pub fn set_own(key: &str, chosen: bool) {
+    let mut own = OWN.lock().unwrap_or_else(|e| e.into_inner());
+    if chosen { own.insert(key.to_owned()) } else { own.remove(key) };
+    drop(own);
+    if matches!(key, "crowd_density" | "traffic_density") {
+        thin_streets(step());
+    }
+}
+
+/// The people and the cars of a step, but for what the player chose.
+fn thin_streets(step: u8) {
+    let people = if own("crowd_density") { 1.0 } else { crowd_part(step) };
+    let cars = if own("traffic_density") { 1.0 } else { traffic_part(step) };
+    crate::population::set_guard(people, cars);
+}
+
 /// The part of the people that still appear at a step. Never fewer than six in ten: a card that
 /// always plays below the floor stays at the last step, and with a fifth its streets were empty.
 pub fn crowd_part(step: u8) -> f32 {
@@ -303,7 +338,7 @@ pub fn frame() {
         tracing::info!("heavy scene guard: step {step} of {MOST} at {fps:.1} fps");
         run.before = Some((fps, now));
         STEP.store(step, Ordering::Relaxed);
-        crate::population::set_guard(crowd_part(step), traffic_part(step));
+        thin_streets(step);
         set_models(model_part(step));
         CHANGED.store(true, Ordering::Release);
     }
@@ -312,6 +347,15 @@ pub fn frame() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_player_chose_is_his() {
+        assert_eq!(own_list(" crowd_density, grass_lod,,").into_iter().collect::<Vec<_>>(), ["crowd_density", "grass_lod"]);
+        set_own("decal_quality", true);
+        assert!(own("decal_quality") && !own("water_tessellation_quality"));
+        set_own("decal_quality", false);
+        assert!(!own("decal_quality"));
+    }
 
     fn run(w: &mut Watch, fps: f32, seconds: f32) -> Vec<u8> {
         (0..(fps * seconds) as usize).filter_map(|_| w.frame(1.0 / fps)).collect()

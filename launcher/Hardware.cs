@@ -167,7 +167,7 @@ static class Hardware
     {
         string s = c.Gb.ToString("0.0", CultureInfo.InvariantCulture) + " GB of video memory. ";
         if (c.Asked && !c.MeshShaders) return s + "It has no mesh shaders, which the game needs, so the game will probably not run on it.";
-        if (c.Asked && !c.RayTracing) return s + "It has no ray tracing the game can use, so Performance is the mode for it.";
+        if (c.Asked && !c.RayTracing) return s + "It has no ray tracing the game can use, so it is left out in every mode. Performance suits it best.";
         return s + (c.Gb < 5.2 ? "The game is made for 8 GB or more, so expect low frame rates in busy streets." : c.Gb < 7.2 ? "Enough for the game with careful settings." : "Enough for higher settings.");
     }
 }

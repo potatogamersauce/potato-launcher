@@ -1,4 +1,4 @@
-# Potato 5.0.5
+# Potato 5.0.6
 
 An Xbox Series compatibility launcher and engine for Windows, tuned for graphics cards with 4 GB. Made by Alyong.
 
@@ -6,6 +6,48 @@ It is built for and tested with **one game**, the one whose program is `game_sca
 
 Unofficial fan project. It contains no game files and does not get you the game. Not made, approved or supported by Microsoft, the
 makers of the game, or the authors of the projects it is based on.
+
+## New in 5.0.6
+
+Fixes for what you reported. The fixes from 5.0.5 are still in.
+
+**Picture**
+
+- **Much less flicker while driving.** The sharpening made single grains of the road brighter, different ones in every frame, so the
+  shadow under a moving car crawled. It no longer does that while you move. Standing still looks as sharp as before
+- **MVFG frame generation no longer leaves ghosts:** the second wheel and the pieces of car beside it are gone
+- **Blocky, burnt-out light at night on GTX cards is fixed.** Cards without ray tracing got it in every mode but Performance. They now
+  use the light made for them in all four
+- **New setting "Distance blur"** (off, light, medium, strong): softens far trees, signs and houses, so they look clean instead of
+  grainy. People, cars and the interface stay sharp. Off by default. In the launcher under Settings, or in the game with F10
+
+**Frame generation**
+
+- **3x to 6x now really run on every card.** XeSS, FSR and DLSS on older cards make only 2x, whatever you chose. From 3x on,
+  MVFG takes over, and the performance panel (F9) shows the right number
+- **ANR frame generation, a beta from another team,** can be switched on under Settings > Upscaling. It is off by default, not part of the
+  download, and Potato asks before it fetches it (12 MB). We ran it on an RTX 3050 laptop, at 2x and 4x. Other cards are untested
+
+**Settings**
+
+- **What you choose stays.** When the game ran slowly, Potato still thinned the crowd, the traffic and the distances you had set
+  yourself. It now leaves your own choices alone. Automatic values are still thinned in heavy scenes
+- **We tried every live setting in the running game:** all 97 reach it, and none broke the picture. Four
+  values the game never looks at are no longer offered
+
+**Crashes**
+
+- **Potato checks before the start** whether the card can run the game at all, and whether game files are missing or cut short
+- **It tells you why the game closed** where it can: an old graphics driver, the wrong graphics card, a driver that stopped, missing
+  files. If your driver starts with 621, the System check suggests a version players found more stable
+
+**Tested, and still open**
+
+- Played for 17 minutes in one go on an RTX 3050 laptop with 4 GB (driving, chases, beach, club), and shorter in all four modes: no crash, and
+  no pause over 0.12 seconds in the measured parts. Performance Quality draws 16 to 30 frames a second there before frame generation
+- The GTX fix was tested with ray tracing switched off on that laptop, not on a real GTX card. AMD and Intel cards are untested too
+- **We have not found the cause of the crashes with `0x887A0005` and `0x80000003`.**
+  If you still get one, use **Save logs as a zip** in the launcher and send the file on Discord
 
 ## New in 5.0.5
 
@@ -142,8 +184,8 @@ keys, mods and prepared shaders stay. With the portable version, unzip over the 
 | File | What it is |
 | --- | --- |
 | `Potato-Setup.exe` | Installer. Choose a folder, then your game's folder |
-| `Potato-5.0.5-portable.zip` | The same without installing: unzip it into an empty folder and start `Potato.exe` |
-| `Potato-5.0.5-source.zip` | The complete source code of this release |
+| `Potato-5.0.6-portable.zip` | The same without installing: unzip it into an empty folder and start `Potato.exe` |
+| `Potato-5.0.6-source.zip` | The complete source code of this release |
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. Compare the file with `SHA256SUMS.txt` before
 you run it.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # build.sh engine | launcher | installer     (see README.md for what is needed)
 set -e; cd "$(dirname "$0")"; export MSYS2_ARG_CONV_EXCL='*'; mkdir -p out
-engine() { cd engine; local h; h="$(cygpath -w "${CARGO_HOME:-$HOME/.cargo}")"; CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$h=cargo"$'\x1f'"--remap-path-prefix=$(cygpath -w "$PWD")=potato" LARP_BUILD=5.0.5 CARGO_TARGET_DIR=target/final cargo build --release --locked -p larp; cd ..; }
+engine() { cd engine; local h; h="$(cygpath -w "${CARGO_HOME:-$HOME/.cargo}")"; CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$h=cargo"$'\x1f'"--remap-path-prefix=$(cygpath -w "$PWD")=potato" LARP_BUILD=5.0.6 CARGO_TARGET_DIR=target/final cargo build --release --locked -p larp; cd ..; }
 launcher() { bash launcher/build.sh "$PWD/out/Potato.exe" winexe; }
 csc() { local out="$1" extra=("${@:2}") W='C:/Windows/Microsoft.NET/Framework64/v4.0.30319' r=() d; for d in mscorlib System System.Core System.Xml System.Xaml System.Windows.Forms System.IO.Compression System.IO.Compression.FileSystem Microsoft.CSharp 'WPF/WindowsBase' 'WPF/PresentationCore' 'WPF/PresentationFramework' 'WPF/UIAutomationProvider' 'WPF/UIAutomationTypes'; do r+=("-r:$W/$d.dll"); done
  dotnet "$(cygpath -w "$(ls -d /c/Program\ Files/dotnet/sdk/8.*/Roslyn/bincore/csc.dll | tail -1)")" -nologo -noconfig -nostdlib+ -langversion:latest -optimize+ -platform:x64 -target:winexe -win32icon:launcher/potato.ico -win32manifest:launcher/setup/app.manifest -res:launcher/ui/theme.xaml,theme.xaml -res:launcher/potato.png,potato.png -res:launcher/dusk.jpg,dusk.jpg "${extra[@]}" "${r[@]}" -out:"$out" launcher/setup/Setup.cs; }

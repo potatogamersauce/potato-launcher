@@ -41,7 +41,7 @@ class Parts
     // ---- OptiScaler, only for players who switch it on: https://github.com/optiscaler/OptiScaler, GPL-3.0
     public const string OptiVersion = "0.9.5"; const string OptiFrom = "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z", OptiSha = "77E3ED76BED04E1FB32BACB5A72799FF172F3DA22ED5231C0CF3E84FE6761662";
     public static string OptiDir { get { return Path.Combine(App.EngineDir(App.Mode), "optiscaler"); } }
-    public static bool OptiOn { get { return App.Config.Get("fast", "LARP_OPTISCALER") == "1"; } }
+    public static bool OptiOn { get { return App.Config.Get("fast", "LARP_OPTISCALER") == "1" && !AnrOn; } }
     public static bool OptiMissing { get { return OptiOn && !File.Exists(Path.Combine(OptiDir, "OptiScaler.dll")); } }
     /// Fetches OptiScaler instead of the makers' files.
     public bool Opti;
@@ -61,13 +61,39 @@ class Parts
         finally { File.Delete(pack); if (Directory.Exists(made)) Directory.Delete(made, true); }
     }
 
+    // ---- ANR frame generation (beta), only for players who switch it on: https://github.com/apex-compute/ANR. Its package has
+    // the build of OptiScaler (GPL-3.0) it needs, which answers the game's DLSS frame generation with it. A closed beta: Potato
+    // never carries it. It has a folder of its own, apart from the player's OptiScaler.
+    public const string AnrVersion = "FG-V.B20"; const string AnrFrom = "https://github.com/apex-compute/ANR/releases/download/FG-V.B20/anr-fg-V.B20-full.zip", AnrSha = "999E8B08AC177749880D75018BBE02F6D184730BBD3BB13B68633860BF491598";
+    public static string AnrDir { get { return Path.Combine(App.EngineDir(App.Mode), "anr"); } }
+    public static bool AnrOn { get { return App.Config.Get("fast", "LARP_ANR") == "1"; } }
+    public static bool AnrMissing { get { return AnrOn && !File.Exists(Path.Combine(AnrDir, "OptiScaler.dll")); } }
+    public bool Anr;
+    void GetAnr()
+    {
+        App.Log("fetching ANR " + AnrVersion); Directory.CreateDirectory(App.LogsDir); string pack = Path.Combine(App.LogsDir, "fetch.zip"), made = AnrDir + ".new";
+        try
+        {
+            Fetch(AnrFrom, pack, AnrSha, x => Tell("ANR", x)); if (Directory.Exists(made)) Directory.Delete(made, true);
+            // Its game files and licence only: its installer scripts are not needed.
+            using (var z = ZipFile.OpenRead(pack)) foreach (var e in z.Entries)
+                {
+                    string f = e.FullName.Replace('\\', '/'); if (f.EndsWith("/") || f.Contains("..") || !f.StartsWith("game/") && !f.StartsWith("LICENSES/")) continue;
+                    f = f == "game/dxgi.dll" ? "OptiScaler.dll" : f.StartsWith("game/OptiScaler/") ? f.Substring(16) : f.StartsWith("game/") ? f.Substring(5) : f; /* it looks for "custom" beside itself */ string to = Path.Combine(made, f.Replace('/', '\\')); Directory.CreateDirectory(Path.GetDirectoryName(to)); e.ExtractToFile(to, true);
+                }
+            if (!File.Exists(Path.Combine(made, "OptiScaler.dll"))) throw new InvalidDataException("the archive is not as expected.");
+            if (Directory.Exists(AnrDir)) Directory.Delete(AnrDir, true); Directory.Move(made, AnrDir);
+        }
+        finally { File.Delete(pack); if (Directory.Exists(made)) Directory.Delete(made, true); }
+    }
+
     public string Text = "Starting"; public double Part; public event Action Changed; public event Action<string> Ended; volatile bool stop; DateTime told;
     public void Stop() { stop = true; }
     public void Start()
     {
         new Thread(() =>
         {
-            string wrong = null; try { if (Opti) GetOpti(); else Get(); } catch (Exception e) { App.Log("ERROR files: " + e); wrong = stop ? "" : (Opti ? "OptiScaler" : "The upscaling files") + " could not be fetched: " + e.Message; }
+            string wrong = null; try { if (Anr) GetAnr(); else if (Opti) GetOpti(); else Get(); } catch (Exception e) { App.Log("ERROR files: " + e); wrong = stop ? "" : (Anr ? "ANR" : Opti ? "OptiScaler" : "The upscaling files") + " could not be fetched: " + e.Message; }
             var h = Ended; if (h != null) h(wrong);
         }) { IsBackground = true, Name = "files" }.Start();
     }

@@ -113,6 +113,7 @@ const LAYOUT: &[Page_] = &[
                 "look.section.blur",
                 &[
                     "depth_of_field",
+                    "distance_blur",
                     "motion_blur",
                     "motion_blur_limit",
                     "motion_blur_scale",

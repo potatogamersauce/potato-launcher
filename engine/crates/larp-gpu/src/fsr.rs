@@ -469,6 +469,18 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 );
             }
         }
+        // While the depth still stands as a shader's read.
+        if result == Some(ffx::OK)
+            && let (Some(output), Some(depth)) = (host[OUTPUT], host[1])
+        {
+            state.after_foreign(list);
+            crate::farblur::record(list, state, output, depth, true, &crate::farblur::Eye {
+                render: title.render,
+                planes: title.planes,
+                fov: title.fov,
+                depth_inverted: ctx_flags & DEPTH_INVERTED != 0,
+            });
+        }
         for &(i, from, to) in &moved {
             crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
         }

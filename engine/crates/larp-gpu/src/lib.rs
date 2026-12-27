@@ -134,6 +134,8 @@ mod settle;
 pub mod shader_cache;
 pub(crate) mod shader_cache_codec;
 pub mod shader_replace;
+/// The soft blur of what is far away.
+pub mod farblur;
 pub mod sharpen;
 mod ui_half;
 mod memory;

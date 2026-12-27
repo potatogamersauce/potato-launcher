@@ -1988,6 +1988,14 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             if crate::xess::dispatch(xess, list, state, &asked).is_ok() {
                 code = FFX_OK;
                 crate::sharpen::record(list, state, out.cast_mut().cast(), ctx.flags & FFX_HDR != 0);
+                if let (Some(output), Some(far)) = (output_resource(list, out), input_resource(list, depth)) {
+                    crate::farblur::record(list, state, output, far, ctx.flags & FFX_HDR != 0, &crate::farblur::Eye {
+                        render,
+                        planes: [read(desc, 0x19C), read(desc, 0x1A0)],
+                        fov: read(desc, 0x1A4),
+                        depth_inverted: ctx.flags & FFX_DEPTH_INVERTED != 0,
+                    });
+                }
                 crate::dlssfg::dispatched(
                     list,
                     title_list,
@@ -2286,6 +2294,17 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         }
         if code == FFX_OK {
             crate::sharpen::record(list, state, out, ctx.flags & FFX_HDR != 0);
+            // SAFETY: the host textures the evaluation was given, alive while the title's are.
+            if let (Some(output), Some(far)) =
+                unsafe { (ID3D12Resource::from_raw_borrowed(&out), ID3D12Resource::from_raw_borrowed(&depth)) }
+            {
+                crate::farblur::record(list, state, output, far, ctx.flags & FFX_HDR != 0, &crate::farblur::Eye {
+                    render,
+                    planes: [read(desc, 0x19C), read(desc, 0x1A0)],
+                    fov: read(desc, 0x1A4),
+                    depth_inverted: ctx.flags & FFX_DEPTH_INVERTED != 0,
+                });
+            }
             // The frame's depth, motion vectors and camera, for the frame
             // generated at its present.
             crate::dlssfg::dispatched(

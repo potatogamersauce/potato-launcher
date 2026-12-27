@@ -39,6 +39,8 @@ cbuffer Constants : register(b0)
 #define F_NOCORE 64u
 #define F_NOBOTH 128u
 #define F_MVFLIP 256u  // the title's vectors point the other way
+#define F_NOPIN 512u
+#define F_NONONE 1024u
 #define F_NOFRINGE 0x80000000u
 
 Texture2D<float4> frameA : register(t0);
@@ -249,6 +251,13 @@ float3 lp5(Texture2D<float4> s, float2 q)
     }
     return a / 5.0;
 }
+float3 lp9(Texture2D<float4> s, float2 q)
+{
+    float3 a = float3(0.0, 0.0, 0.0);
+    for (int k = 0; k < 9; ++k)
+        a += bilinear(s, clamp(q + float2(k % 3 - 1, k / 3 - 1) * 3.0, 0.5, float2(osz) - 0.5)).rgb;
+    return a / 9.0;
+}
 float4 out_of(float3 c, float a)
 {
     if ((flags & F_HDR) != 0u)
@@ -259,9 +268,9 @@ float4 out_of(float3 c, float a)
 // carries its color: soft edges)
 bool near_edge(bool inA_, int2 q, float zP)
 {
-    for (int k = 0; k < 4; ++k)
+    for (int k = 0; k < 8; ++k)
     {
-        const int2 n = q + (k == 0 ? int2(1, 0) : k == 1 ? int2(-1, 0) : k == 2 ? int2(0, 1) : int2(0, -1));
+        const int2 n = q + (k == 0 ? int2(1, 0) : k == 1 ? int2(-1, 0) : k == 2 ? int2(0, 1) : k == 3 ? int2(0, -1) : k == 4 ? int2(2, 0) : k == 5 ? int2(-2, 0) : k == 6 ? int2(0, 2) : int2(0, -2));
         if (meters(inA_ ? rzA(n) : rzB(n)) < zP * 0.8 - 0.1)
             return true;
     }
@@ -281,8 +290,32 @@ bool near_edge(bool inA_, int2 q, float zP)
     const float2 scA = float2(osz) / float2(rszA);
     const float2 pr0 = (float2(p) + 0.5) / sc;
     const int2 r = clamp(int2(pr0), int2(0, 0), int2(rsz) - 1);
-    const bool hole = keys[uint(r.y) * rsz.x + uint(r.x)] == 0u;
+    bool hole = keys[uint(r.y) * rsz.x + uint(r.x)] == 0u;
     float4 v = lvl[0][r];
+    // A place no texel landed on although the same surface landed all around it (a surface that grows between the
+    // frames leaves such pinholes): not a gap, it moves as its neighbors do. Taken from A alone they were specks in
+    // everything A shows elsewhere, such as the shadow under a moving car.
+    if (hole && (flags & F_NOPIN) == 0u)
+    {
+        float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+        float zn = 1e9, zf = 0.0;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                const int2 q = r + int2(dx, dy);
+                if (any(q < int2(0, 0)) || any(q >= int2(rsz)) || keys[uint(q.y) * rsz.x + uint(q.x)] == 0u)
+                    continue;
+                const float4 n = lvl[0][q];
+                sum += float4(n.xyz, 1.0);
+                zn = min(zn, meters(n.z));
+                zf = max(zf, meters(n.z));
+            }
+        if (sum.w >= 4.0 && zf < zn * 1.25 + 0.3)
+        {
+            hole = false;
+            v = float4(sum.xyz / sum.w, 1.0);
+        }
+    }
     // Depth-consistent 2x2 tap from lvl[0] eliminates 1.875 px blocky ghost halos
     // on upscaled render grids without smearing motion vectors across depth edges.
     if (!hole && v.w > 0.5)
@@ -405,7 +438,10 @@ bool near_edge(bool inA_, int2 q, float zP)
         const float zP = meters(v.z);
         // the far limit grows with the motion: a road rushing at the camera is 2-3 m farther in A than in B
         const float far_k = (flags & F_NOCORE) == 0u ? length(m) / 150.0 : 0.0;
-        visA = zA > zP * 0.97 - 0.05 && zA < zP * (1.3 + far_k) + 1.0;
+        // Nearer in A is something in front of it, unless it moves just the same there: the same surface seen by a camera
+        // that backs away or turns, whose depths change by more than a few percent between two frames.
+        const bool same = length(mA_land - v.xy) < max(1.5, 0.12 * length(v.xy)) && length(v.xy) > 2.0;
+        visA = zA > zP * (same ? 0.7 : 0.97) - 0.05 && zA < zP * (1.3 + far_k) + 1.0;
         // a car's bumper and the road under it are almost equally far: compare A's own motion there too
         if (visA && visB0)
         {
@@ -467,52 +503,45 @@ bool near_edge(bool inA_, int2 q, float zP)
     const float4 a0 = fetch(frameA, p), b0 = fetch(frameB, p);
     const float3 dd = abs(a0.rgb - b0.rgb);
     const float du = max(dd.r, max(dd.g, dd.b));
-    // Shading that stays in place on screen while the ground under it moves (the car's shadow, its contact strip): the
-    // title's motion is the ground's, so the warp carries lit road into the shadow and the dark strip down the road.
-    // Where only one frame gives the sample, or the two disagree, and the same place is about equally bright in both
-    // real frames, take that place itself.
-    if ((flags & F_NOSHADE) == 0u)
+    // Shading that stays in place on screen while the ground under it moves (the shadow of the car the camera follows, a
+    // reflection in its windows): the title's motion is the ground's, so the warp carries lit road into the shadow. Where
+    // the same place is about equally bright in both real frames, and the warped picture is not, the brightness is taken
+    // from the place itself and the texture stays the ground's. Decided on averages: a choice made per pixel was noise.
+    const float zV = meters(v.z);
+    const float zA0 = meters(dA0), zB0 = meters(rzB(r));
+    // (not where the place shows something else than the surface the picture is made for: a tree passing in front)
+    const bool ground = max(abs(zA0 - zV), abs(zB0 - zV)) < 0.3 * zV + 0.3;
+    if ((flags & F_NOSHADE) == 0u && length(m) > 2.0 && ground && (visA || visB))
     {
-        bool want = false;
-        float kdis = 1.0;
-        if (visA && visB && wA > 0.05 && wA < 0.95 && (flags & (F_NOCORE | F_NOBOTH)) == 0u)
+        const float3 A0 = lp9(frameA, c), B0 = lp9(frameB, c);
+        const float3 still = A0 * (1.0 - t) + B0 * t;
+        const float3 wa9 = lp9(frameA, qA), wb9 = lp9(frameB, qB);
+        const float3 warped = wa9 * wA + wb9 * (1.0 - wA);
+        // (nor where both frames show the same after the warp: then the motion is right, whatever the place shows)
+        const float3 dab = abs(wa9 - wb9);
+        const float agree = visA && visB ? 1.0 - saturate((max(dab.r, max(dab.g, dab.b)) - 6.0) / 8.0) : 0.0;
+        const float3 d0 = abs(A0 - B0), dw = abs(still - warped);
+        const float e0 = max(d0.r, max(d0.g, d0.b)), ew = max(dw.r, max(dw.g, dw.b));
+        const float k = saturate((ew - 8.0) / 8.0) * saturate(2.0 - 4.0 * max(e0 - 3.0, 0.0) / max(ew, 1.0)) * (1.0 - agree);
+        if (k > 0.0)
         {
-            const float3 dw3 = abs(cA.rgb - cB.rgb);
-            kdis = saturate((max(dw3.r, max(dw3.g, dw3.b)) - 10.0) / 10.0);
-            if (min(fA, fB) < 1.0)
-                kdis = max(kdis, saturate((abs(wA - 0.5) * 2.0 - 0.1) / 0.8));
-            want = kdis > 0.0;
+            // brighter or darker by its own measure; much brighter than what was sampled would only bring out noise there,
+            // so the place's own picture takes over
+            const float by = (luma(still) + 4.0) / (luma(warped) + 4.0);
+            const float3 own = t < 0.5 ? a0.rgb : b0.rgb;
+            o.rgb = lerp(o.rgb, lerp(min(o.rgb * by, 255.0), own, saturate((by - 1.3) / 0.5)), k);
         }
-        else if (wA <= 0.05 && !hole && inA && inB)
-            want = length(mA_land) * sc.x < 16.0;
-        else if (wA >= 0.95 && hole && inA)
-        {
-            want = !inB;
-            if (inB)
-            {
-                const float2 mBq = mB(int2(qB / sc));
-                want = length(mBq - v.xy) < 0.35 * length(v.xy) + 2.0;
-                // B moves faster there than the guess: followed with B's own motion, this place is past the frame edge
-                if (!want && (flags & F_NOCORE) == 0u)
-                {
-                    const float2 u = c - (1.0 - t) * mBq * sc;
-                    want = !(all(u >= float2(0.0, 0.0)) && all(u < lim));
-                }
-            }
-        }
-        if (want)
-        {
-            const float3 A0 = lp5(frameA, float2(p)), B0 = lp5(frameB, float2(p));
-            const float3 d0 = abs(A0 - B0);
-            const float kst = kdis * (1.0 - saturate((max(d0.r, max(d0.g, d0.b)) - 6.0) / 6.0));
-            if (kst > 0.0 && (flags & F_NOCORE) == 0u)
-                o.rgb = lerp(o.rgb, a0.rgb * (1.0 - t) + b0.rgb * t, kst);
-            else if (kst > 0.0)
-            {
-                const float3 Aw = lp5(frameA, qA), Bw = lp5(frameB, qB);
-                o.rgb = clamp(o.rgb + kst * ((A0 * (1.0 - t) + B0 * t) - (Aw * wA + Bw * (1.0 - wA))), 0.0, 255.0);
-            }
-        }
+    }
+    // Hidden in both frames, or past the edge of one and hidden in the other (road beside a car while the camera turns
+    // with it): what was sampled is the thing in front, a second bumper or wheel beside the car. The same place in a
+    // frame that shows no such thing there is the same road or wall, a little further on.
+    if (!visA && !visB && (flags & F_NONONE) == 0u)
+    {
+        const float zP = meters(v.z);
+        const float za = meters(dA0), zb = meters(rzB(r));
+        const float wa = saturate((za / zP - 0.6) / 0.2) * (1.0 - t), wb = saturate((zb / zP - 0.6) / 0.2) * t;
+        if (wa + wb > 0.0)
+            o = du < 24.0 ? (a0 * wa + b0 * wb) / (wa + wb) : (wa >= wb ? a0 : b0);
     }
     // B's part is past the frame edge and A, where the sample lands, shows something that stands still on screen (the
     // car): neither frame has this place, so the same place in both
@@ -539,18 +568,6 @@ bool near_edge(bool inA_, int2 q, float zP)
             const float k_move = saturate(max((mv_len - 2.0) / 3.5, (dw_still - 6.0) / 12.0));
             const float k_same = 1.0 - saturate((du - 16.0) / 14.0);
             o = lerp(o, still_col, k_move * k_same);
-        }
-        else if (z0 < 22.0 && mv_len > 4.0 && du < 14.0 && dw_still > 16.0)
-        {
-            // Rear glass / wheel-arch translucent bleed: depth saw the road behind the glass,
-            // so road MV warped the car's reflection into a ghost even though the car pixel
-            // and its 5-tap local neighborhood stayed stationary between real frames A and B.
-            const float3 A0_g = lp5(frameA, float2(p)), B0_g = lp5(frameB, float2(p));
-            const float3 d0_g = abs(A0_g - B0_g);
-            const float d0_max = max(d0_g.r, max(d0_g.g, d0_g.b));
-            const float k_glass = (1.0 - saturate((d0_max - 6.0) / 8.0)) * saturate((dw_still - 14.0) / 14.0);
-            if (k_glass > 0.0)
-                o = lerp(o, still_col, k_glass);
         }
     }
     // text that is not in the title's interface plane (subtitles): the place and at least three of its four neighbors

@@ -203,6 +203,10 @@ fn asked() -> u32 {
         if explicit > 0 {
             return explicit;
         }
+        // The launcher knows the card: from 3x on, Intel's cannot do it on another maker's card and MVFG does.
+        if turned_off(fg_env.as_deref()) {
+            return 0;
+        }
         let generator = std::env::var("LARP_FRAME_GENERATOR").ok();
         if generator.as_deref().is_some_and(|v| {
             let t = v.trim();
@@ -216,6 +220,18 @@ fn asked() -> u32 {
         }
         crate::dlssfg::asked_xess_multiplier()
     })
+}
+
+/// `LARP_XESS_FG=off`: not in this run, whatever the settings name.
+fn turned_off(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0"))
+}
+
+#[cfg(test)]
+#[test]
+fn the_launcher_can_turn_it_off() {
+    assert!(turned_off(Some("off")) && turned_off(Some(" 0 ")));
+    assert!(!turned_off(Some("2")) && !turned_off(Some("")) && !turned_off(None));
 }
 
 /// XeSS frame generation is asked for in this run (the upscaler dispatch then gathers its inputs).
