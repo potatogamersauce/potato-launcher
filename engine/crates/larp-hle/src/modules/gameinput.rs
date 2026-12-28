@@ -341,11 +341,16 @@ pub fn pad_in_hand() -> Option<bool> {
     }
 }
 
-/// The keyboard or mouse (`pad` false) or a pad was used just now.
-fn in_hand(pad: bool) {
+/// The keyboard or mouse (`pad` false) or a pad was used just now. Whether that is taken in:
+/// false means too soon after the last change, to be told again.
+fn in_hand(pad: bool, by: &str) -> bool {
+    // The player chose the pad alone: the keyboard never takes over.
+    if !pad && mouse::controls_mode() == mouse::ControlsMode::Pad {
+        return true;
+    }
     let now = if pad { 2 } else { 1 };
     if LAST_HANDS.load(Ordering::Relaxed) == now {
-        return;
+        return true;
     }
     // With both in use at once (a drifting stick beside the keyboard) the
     // answer changes at most twice a second.
@@ -353,11 +358,196 @@ fn in_hand(pad: bool) {
     let at = self::now();
     let last = CHANGED.load(Ordering::Relaxed);
     if last != 0 && at.saturating_sub(last) < 500_000 {
-        return;
+        return false;
     }
     CHANGED.store(at, Ordering::Relaxed);
     LAST_HANDS.store(now, Ordering::Relaxed);
+    tracing::info!(pad, by, "in hand: the other device was used");
     tell_hands();
+    true
+}
+
+/// Which keys the player newly pressed. A key that is only held says nothing about the hands:
+/// some computers report one (a media key) as down for good, and that took the button pictures
+/// and the aim assist from the pad twice a second.
+#[derive(Default)]
+struct NewKeys {
+    held: Vec<u8>,
+    /// Newly pressed, still held and not taken in yet.
+    waiting: Vec<u8>,
+}
+
+impl NewKeys {
+    const fn new() -> Self { Self { held: Vec::new(), waiting: Vec::new() } }
+
+    /// Browser, volume, media and start keys, sleep, and the codes of no real key.
+    fn plays(key: u8) -> bool { !matches!(key, 0x5F | 0xA6..=0xB7 | 0xE7 | 0xFF) }
+
+    /// Takes the keys held now; whether the player pressed one that is still to be taken in.
+    fn poll(&mut self, keys: &[KeyState]) -> bool {
+        let now: Vec<u8> = keys.iter().map(|k| k.virtual_key).filter(|&k| Self::plays(k)).collect();
+        self.waiting.retain(|k| now.contains(k));
+        self.waiting.extend(now.iter().filter(|k| !self.held.contains(k)));
+        self.held = now;
+        !self.waiting.is_empty()
+    }
+
+    fn taken(&mut self) { self.waiting.clear(); }
+}
+
+/// The same for what the keyboard and mouse make of a pad (the mouse's buttons are no keys).
+#[derive(Default)]
+struct NewPress {
+    last: PadState,
+    waiting: bool,
+}
+
+impl NewPress {
+    fn poll(&mut self, typed: &PadState) -> bool {
+        let rose = |now: f32, last: f32| now > 0.25 && last <= 0.25;
+        let new = typed.buttons & !self.last.buttons != 0
+            || rose(typed.left_trigger, self.last.left_trigger)
+            || rose(typed.right_trigger, self.last.right_trigger);
+        self.last = *typed;
+        self.waiting = new || self.waiting && (typed.buttons != 0 || typed.left_trigger.max(typed.right_trigger) > 0.25);
+        self.waiting
+    }
+}
+
+/// Mouse motion that means the player's hand: this many counts within this many microseconds.
+/// A knock on the desk or a rumbling pad beside the mouse stays below.
+const MEANT_COUNTS: u32 = 40;
+const MEANT_WITHIN: u64 = 250_000;
+
+/// The motion so far: since when, how much.
+#[derive(Default)]
+struct Motion(u64, u32);
+
+impl Motion {
+    fn meant(&mut self, counts: u32, now: u64) -> bool {
+        if now.saturating_sub(self.0) > MEANT_WITHIN {
+            *self = Self(now, 0);
+        }
+        self.1 = self.1.saturating_add(counts);
+        self.1 >= MEANT_COUNTS
+    }
+}
+
+/// The captured mouse moved by this many counts.
+fn mouse_moved(counts: u32) {
+    static MOTION: Mutex<Motion> = Mutex::new(Motion(0, 0));
+    if LAST_HANDS.load(Ordering::Relaxed) != 1 && lock(&MOTION).meant(counts, now()) {
+        in_hand(false, "mouse moved");
+    }
+}
+
+/// What the player does anew on a pad. A button that stays down, or a stick that rests off its
+/// middle, does not take the hands back from the keyboard.
+#[derive(Default)]
+struct NewPadUse {
+    /// The pad as of its last use; `None` before the first reading.
+    last: Option<PadState>,
+    waiting: bool,
+}
+
+impl NewPadUse {
+    const fn new() -> Self { Self { last: None, waiting: false } }
+
+    fn poll(&mut self, pad: &PadState) -> bool {
+        // What is down at the first reading was not pressed for the game, a button apart.
+        let last = self.last.get_or_insert(PadState { buttons: 0, ..*pad });
+        let rose = |now: f32, last: f32| now > 0.25 && now - last > 0.2;
+        let sticks = |p: &PadState| [p.left_x, p.left_y, p.right_x, p.right_y];
+        let moved = sticks(pad).iter().zip(sticks(last)).any(|(a, b)| (a - b).abs() > 0.3);
+        let new = pad.buttons & !last.buttons != 0
+            || rose(pad.left_trigger, last.left_trigger)
+            || rose(pad.right_trigger, last.right_trigger)
+            || moved && sticks(pad).iter().any(|v| v.abs() > 0.5);
+        last.buttons = pad.buttons;
+        last.left_trigger = if new { pad.left_trigger } else { last.left_trigger.min(pad.left_trigger) };
+        last.right_trigger = if new { pad.right_trigger } else { last.right_trigger.min(pad.right_trigger) };
+        if moved {
+            (last.left_x, last.left_y, last.right_x, last.right_y) = (pad.left_x, pad.left_y, pad.right_x, pad.right_y);
+        }
+        self.waiting = new || self.waiting && pad.meant();
+        self.waiting
+    }
+
+    /// The pad's reading, taken in.
+    fn tell(&mut self, pad: &PadState) {
+        if self.poll(pad) && in_hand(true, "pad") {
+            self.waiting = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod hands_tests {
+    use super::*;
+
+    fn keys(held: &[u8]) -> Vec<KeyState> {
+        held.iter().map(|&virtual_key| KeyState { virtual_key, ..Default::default() }).collect()
+    }
+
+    #[test]
+    fn a_key_stuck_down_is_no_use_of_the_keyboard() {
+        let mut new = NewKeys::default();
+        assert!(!new.poll(&keys(&[0xB3])), "play/pause, down for good");
+        assert!(new.poll(&keys(&[0xB3, b'W'])));
+        new.taken();
+        for _ in 0..100 {
+            assert!(!new.poll(&keys(&[0xB3, b'W'])), "held, not pressed anew");
+        }
+        assert!(!new.poll(&keys(&[0xB3])));
+        assert!(new.poll(&keys(&[0xB3, b'W'])), "pressed again");
+    }
+
+    #[test]
+    fn a_press_told_too_soon_waits_while_it_is_held() {
+        let mut new = NewKeys::default();
+        assert!(new.poll(&keys(b"W")));
+        assert!(new.poll(&keys(b"W")), "not taken in yet");
+        assert!(!new.poll(&keys(b"")), "let go");
+    }
+
+    #[test]
+    fn a_mouse_button_counts_when_it_goes_down() {
+        let mut new = NewPress::default();
+        let shot = PadState { right_trigger: 1.0, ..Default::default() };
+        assert!(new.poll(&shot));
+        new.waiting = false;
+        assert!(!new.poll(&shot), "still held");
+        assert!(!new.poll(&PadState { right_x: 1.0, ..Default::default() }), "motion is counted elsewhere");
+        assert!(new.poll(&shot));
+    }
+
+    #[test]
+    fn a_pad_counts_when_it_is_used_anew() {
+        let mut pad = NewPadUse::default();
+        let worn = PadState { left_x: 0.93, ..Default::default() };
+        for _ in 0..100 {
+            assert!(!pad.poll(&worn), "a stick that rests off its middle");
+        }
+        assert!(pad.poll(&PadState { buttons: A, ..worn }));
+        pad.waiting = false;
+        assert!(!pad.poll(&PadState { buttons: A, ..worn }), "still held");
+        assert!(!pad.poll(&PadState::default()), "back to the middle");
+        assert!(pad.poll(&PadState { right_x: -0.8, ..Default::default() }));
+        pad.waiting = false;
+        assert!(!pad.poll(&PadState { right_x: -0.9, ..Default::default() }), "held, a little jitter");
+        assert!(pad.poll(&PadState { right_x: 0.7, ..Default::default() }), "pushed the other way");
+        pad.waiting = false;
+        assert!(pad.poll(&PadState { right_x: 0.7, right_trigger: 0.6, ..Default::default() }));
+    }
+
+    #[test]
+    fn a_knock_on_the_mouse_is_not_the_players_hand() {
+        let mut motion = Motion::default();
+        assert!(!motion.meant(3, 1_000_000));
+        assert!(!motion.meant(3, 2_000_000));
+        assert!(!motion.meant(30, 3_000_000));
+        assert!(motion.meant(30, 3_100_000));
+    }
 }
 
 /// Whether the keys drive a car now ([`InHand::Wheel`]).
@@ -398,9 +588,8 @@ fn tell_hands() {
 
 /// Both native HID and packet-based backends reach this before any keyboard mapping.
 fn observe_host_pad(slot: usize, pad: &PadState) {
-    if pad.meant() {
-        in_hand(true);
-    }
+    static USE: [Mutex<NewPadUse>; PADS] = [const { Mutex::new(NewPadUse::new()) }; PADS];
+    lock(&USE[slot]).tell(pad);
     if ACTIVITY.observe(slot, pad, now()) {
         #[cfg(windows)]
         mouse::on_controller_gesture();
@@ -680,10 +869,23 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
 fn menu_input(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> bool {
     use crate::settings as menu;
     let (held, pad_buttons, raw_vks) = menu_poll_state(pads, keys);
-    let pad_pressed = pads.iter().flatten().any(PadState::pressed);
-    if pad_pressed || !keys.is_empty() {
-        menu::from_pad(pad_pressed && keys.is_empty());
+    // The buttons at its foot are the device's that was used last.
+    static NEW: Mutex<NewKeys> = Mutex::new(NewKeys::new());
+    static PAD: [Mutex<NewPadUse>; PADS] = [const { Mutex::new(NewPadUse::new()) }; PADS];
+    let used = pads.iter().zip(&PAD).fold(false, |used, (pad, last)| {
+        let mut last = lock(last);
+        let new = pad.as_ref().is_some_and(|pad| last.poll(pad));
+        last.waiting = false;
+        used | new
+    });
+    let mut new = lock(&NEW);
+    if new.poll(keys) {
+        new.taken();
+        menu::from_pad(false);
+    } else if used {
+        menu::from_pad(true);
     }
+    drop(new);
     menu::input_with_state(held, pad_buttons, &raw_vks)
 }
 
@@ -956,6 +1158,8 @@ struct Slot {
 
 struct State {
     mapped: bool,
+    new_keys: NewKeys,
+    new_press: NewPress,
     taps: [taps::Taps; FALLBACK + 1],
     slots: [Slot; DEVICES],
     callbacks: Vec<Registration>,
@@ -1012,6 +1216,8 @@ impl Hub {
             source: Mutex::new(source),
             state: Mutex::new(State {
                 mapped: true,
+                new_keys: NewKeys::default(),
+                new_press: NewPress::default(),
                 taps: Default::default(),
                 slots: Default::default(),
                 callbacks: Vec::new(),
@@ -1158,8 +1364,12 @@ impl State {
             mouse::discard_motion();
         }
         let typed = if mapped { fallback(&keys) } else { PadState::default() };
-        if mapped && (typed.pressed() || !keys.is_empty()) {
-            in_hand(false);
+        // Both are asked at every poll, so that a press is not missed or counted twice. What the
+        // keys make of a pad is known only while they are mapped.
+        let pressed = self.new_keys.poll(&keys) | (mapped && self.new_press.poll(&typed));
+        if mapped && pressed && in_hand(false, if self.new_keys.waiting.is_empty() { "mouse button" } else { "key" }) {
+            self.new_keys.taken();
+            self.new_press.waiting = false;
         }
         let capture = mapped && mouse::mouse_captured();
         let fallback = (!any_pad).then(PadState::default);

@@ -3307,8 +3307,7 @@ pub(super) fn moved(dx: i32, dy: i32) {
     RAW_DY.fetch_add(dy, Ordering::Relaxed);
     if dx != 0 || dy != 0 {
         crate::vehicle::note_mouse_motion();
-        // The mouse is captured only while no pad is used, so this is the player's hand.
-        super::in_hand(false);
+        super::mouse_moved(dx.unsigned_abs().saturating_add(dy.unsigned_abs()));
     }
     // The direct camera's share (LARP_MOUSE_CAMERA=direct; nothing otherwise).
     if !RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed) {

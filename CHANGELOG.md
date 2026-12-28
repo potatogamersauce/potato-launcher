@@ -1,4 +1,4 @@
-# Potato 5.0.7
+# Potato 5.0.8
 
 An Xbox Series compatibility launcher and engine for Windows, tuned for graphics cards with 4 GB. Made by Alyong.
 
@@ -6,6 +6,30 @@ It is built for and tested with **one game**, the one whose program is `game_sca
 
 Unofficial fan project. It contains no game files and does not get you the game. Not made, approved or supported by Microsoft, the
 makers of the game, or the authors of the projects it is based on.
+
+## New in 5.0.8
+
+A small update for everyone who plays with a controller. The picture, speed and settings are the same as in 5.0.7.
+
+- **Fixed: button pictures jumped between keyboard and controller.** They now follow the device you used last and stay there until you really
+  use the other one. Before, one key that Windows reports as held down (on my PC the Play/Pause key, which nobody was pressing) took the
+  pictures back to the keyboard half a second after every press on the controller
+- **Fixed: aim assist switched off with a controller in your hand.** It went by the same wrong sign. With **Aim assist** on automatic, it is on
+  with the controller, off with the mouse, and your own choice in the game's settings (full, partial or free aim) comes back by itself
+- **Fixed: the F10 menu showed keyboard keys while you used the controller**
+- **What counts as "used" now:** a newly pressed key, mouse button or controller button, a trigger or stick you move, and a real movement of
+  the mouse. Keys that are stuck, media and volume keys, a worn stick that rests off its middle and a small knock on the mouse do not count
+- **Controls set to controller only:** the keyboard no longer takes over the pictures
+- **For bug reports:** the log now says which device took over and why
+
+Tested on my PC with a PlayStation 4 controller (through DS4Windows), keyboard and mouse, with that key still stuck. Please tell me how it
+runs with an Xbox or DualSense controller, I could not try those.
+
+**Tip for heavy fights and chases:** if your buttons feel late there, press F10 and turn frame generation off. In the busiest scenes on my RTX
+3050 the game then drew about 11 real frames a second instead of 9 (a short measurement). The number shown is lower, because generated
+pictures are no longer counted. It stays on by default.
+
+Updating from 5.0.7: your saves, settings, keys, mods and prepared shaders stay, and nothing has to be prepared again.
 
 ## New in 5.0.7
 
@@ -330,8 +354,8 @@ keys, mods and prepared shaders stay. With the portable version, unzip over the 
 | File | What it is |
 | --- | --- |
 | `Potato-Setup.exe` | Installer. Choose a folder, then your game's folder |
-| `Potato-5.0.7-portable.zip` | The same without installing: unzip it into an empty folder and start `Potato.exe` |
-| `Potato-5.0.7-source.zip` | The complete source code of this release |
+| `Potato-5.0.8-portable.zip` | The same without installing: unzip it into an empty folder and start `Potato.exe` |
+| `Potato-5.0.8-source.zip` | The complete source code of this release |
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. Compare the file with `SHA256SUMS.txt` before
 you run it.

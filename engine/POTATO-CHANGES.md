@@ -271,3 +271,6 @@ else; the unchanged originals are beside them. Their licences are in `licences/`
 - 2026-12-28, start screen: a new picture, the Potato hero over the city (`assets/dusk-1040x448.rgb`).
 - 2026-12-28, graphics card, `host.rs`, `slfg.rs`: `LARP_CARD=<LUID>` runs the game on the card the player chose in the
   launcher. Unset, or when that card is gone: the best card, as before.
+- 2026-12-28, input, `gameinput.rs`, `mouse.rs`, `script.rs`: which device the
+  player used last goes by new presses, moved sticks and real mouse motion only,
+  so a key stuck down no longer takes the button pictures and the aim assist.

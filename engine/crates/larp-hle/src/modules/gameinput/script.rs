@@ -396,9 +396,8 @@ impl Source for Scripted {
         }
         self.advance();
         let pad = self.over(host.unwrap_or_default());
-        if pad.meant() {
-            super::in_hand(true);
-        }
+        static USE: std::sync::Mutex<super::NewPadUse> = std::sync::Mutex::new(super::NewPadUse::new());
+        super::lock(&USE).tell(&pad);
         Some(pad)
     }
     fn keys(&mut self) -> Vec<super::KeyState> {
