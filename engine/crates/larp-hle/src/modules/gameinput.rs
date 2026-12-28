@@ -837,7 +837,7 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
         .iter()
         .filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk))
         .fold(0, |all, (_, action)| all | action);
-    if mouse::first_person_held(keys) {
+    if mouse::first_person_held(keys) || crate::firstperson::take_switch() {
         held |= menu::FIRST_PERSON;
     }
     for pad in pads.iter().flatten() {

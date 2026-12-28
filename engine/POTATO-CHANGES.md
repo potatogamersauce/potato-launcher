@@ -274,3 +274,10 @@ else; the unchanged originals are beside them. Their licences are in `licences/`
 - 2026-12-28, input, `gameinput.rs`, `mouse.rs`, `script.rs`: which device the
   player used last goes by new presses, moved sticks and real mouse motion only,
   so a key stuck down no longer takes the button pictures and the aim assist.
+- 2026-12-29, first person, `fpfov.rs` (new), `hooks.rs`, `settings.rs`, `look.rs`: how wide the first-person view is,
+  on foot and driving (`fov_on_foot`, `fov_in_vehicle`, 70 to 120 degrees, 90 when not chosen). From NativeFirstPerson
+  0.7.0 by 0xAuro (GPL-3.0-or-later, github.com/0xAuro/NativeFirstPerson), as a part of the engine instead of a plugin.
+- 2026-12-29, controls, `minigame.rs`: the camera's controls being off counts as a minigame only after 1.5 seconds. For the
+  short moments they are off in ordinary play the mouse left the camera (since 5.0.7).
+- 2026-12-29, first person, `fpmenu.rs` (new), `firstperson.rs`, `gameinput.rs`: the title's camera menu (held d-pad down)
+  shows its own prompt for first person, which switches the option as F7 does. From NativeFirstPerson 0.7.0 by 0xAuro.

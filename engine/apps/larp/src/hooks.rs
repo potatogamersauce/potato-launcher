@@ -2828,6 +2828,20 @@ pub fn first_person(blake3_hex: &str, base: usize) {
     }
 }
 
+/// The width of the first-person view (`larp_hle::fpfov`). Call before the title runs.
+pub fn first_person_width(base: usize) {
+    // SAFETY: the mapped image, whose code is checked before a byte is changed, and none of it runs yet.
+    match unsafe { larp_hle::fpfov::install(base) } {
+        Ok(()) => tracing::info!("hook: the width of the first-person view (fov_on_foot, fov_in_vehicle)"),
+        Err(e) => tracing::warn!("hook: the width of the first-person view not placed: {e}; the title's own stays"),
+    }
+    // SAFETY: as above.
+    match unsafe { larp_hle::fpmenu::install(base) } {
+        Ok(()) => tracing::info!("hook: first person in the title's camera menu"),
+        Err(e) => tracing::warn!("hook: first person in the title's camera menu not placed: {e}; F7 and the menu switch it"),
+    }
+}
+
 /// The title's update of its weather as it was (`larp_game::hooks::RainFix`).
 static WEATHER_UPDATE: AtomicUsize = AtomicUsize::new(0);
 

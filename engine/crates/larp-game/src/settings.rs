@@ -60,6 +60,10 @@ pub enum Target {
     /// The title's first-person view (`larp_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
+    /// How wide the first-person view is on foot (`larp_hle::fpfov`).
+    FovOnFoot,
+    /// The same in a vehicle.
+    FovInVehicle,
     /// The rain some wet weather goes without (`larp_hle::rainfix`): 0 off, 1 on.
     RainFix,
     /// Display language for the layer's menu, overlay and advisor
@@ -120,6 +124,7 @@ impl Target {
             Target::NvapiCvv => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
+            Target::FovOnFoot | Target::FovInVehicle => Some("90"),
             Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
             Target::ScreenEffect(_) | Target::DepthOfField | Target::RainFix => Some("on"),
             Target::FilterSharpen | Target::RayReconstruction | Target::DistanceBlur | Target::DistanceHaze => Some("off"),
@@ -148,6 +153,8 @@ impl Target {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
+            | Target::FovOnFoot
+            | Target::FovInVehicle
             | Target::RainFix
             | Target::Language
             | Target::CrowdDensity
@@ -245,6 +252,8 @@ const fn c(text: &'static str, value: f64) -> Choice {
     Choice { text, value }
 }
 
+/// Degrees across a 16:9 picture.
+const FOV: &[Choice] = &[c("70", 70.0), c("75", 75.0), c("80", 80.0), c("85", 85.0), c("90", 90.0), c("95", 95.0), c("100", 100.0), c("105", 105.0), c("110", 110.0), c("115", 115.0), c("120", 120.0)];
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
 /// Custom 4 and Special 5, which are not offered).
@@ -650,6 +659,26 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
+    },
+    Setting {
+        key: "fov_on_foot",
+        page: Page::Picture,
+        label: "First-person view on foot",
+        about: "How wide the first-person view is on foot, in degrees. Wider shows more to the sides. Aiming and scenes keep their own. Works at once. Game build 1.0.2.1 only.",
+        target: Target::FovOnFoot,
+        choices: FOV,
+        when: When::Now,
+        env: Some("LARP_FOV_ON_FOOT"),
+    },
+    Setting {
+        key: "fov_in_vehicle",
+        page: Page::Picture,
+        label: "First-person view driving",
+        about: "How wide the first-person view is in a vehicle, in degrees. Wider shows more and feels faster. Works at once. Game build 1.0.2.1 only.",
+        target: Target::FovInVehicle,
+        choices: FOV,
+        when: When::Now,
+        env: Some("LARP_FOV_IN_VEHICLE"),
     },
     Setting {
         key: "rain_fix",

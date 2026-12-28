@@ -399,6 +399,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::FilterStrength => parse_scale_env(&text, 0.0, 1.0),
         Target::FilterVibrance => parse_scale_env(&text, -0.20, 0.40),
         Target::LightGlow => parse_scale_env(&text, 0.0, 1.0),
+        Target::FovOnFoot | Target::FovInVehicle => text.trim().parse::<f64>().ok().filter(|n| (70.0..=120.0).contains(n)),
         Target::DistanceBlur | Target::DistanceHaze => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         Target::FilterContrast => parse_scale_env(&text, -0.15, 0.25),
         Target::FilterSharpen => match text.trim() {
@@ -441,6 +442,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::FovOnFoot | Target::FovInVehicle => crate::fpfov::set(target == Target::FovInVehicle, value.map_or(crate::fpfov::WIDTH, |v| v as f32)),
         Target::RainFix => crate::rainfix::set(value != Some(0.0)),
         Target::Language => {
             const LANG_TAGS: [&str; 11] =
@@ -520,6 +522,8 @@ fn ours_status(target: Target) -> String {
         Target::RayReconstruction => larp_gpu::rr::status(),
         Target::Language
         | Target::FirstPerson
+        | Target::FovOnFoot
+        | Target::FovInVehicle
         | Target::RainFix
         | Target::ScreenEffect(_)
         | Target::DepthOfField
@@ -1132,6 +1136,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
+            | Target::FovOnFoot
+            | Target::FovInVehicle
             | Target::RainFix
             | Target::Language
             | Target::CrowdDensity
@@ -1193,6 +1199,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
+            | Target::FovOnFoot
+            | Target::FovInVehicle
             | Target::RainFix
             | Target::Language
             | Target::CrowdDensity

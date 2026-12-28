@@ -86,7 +86,7 @@ static class Hardware
         "RTX 5090=8; RTX 5080=5.5; RTX 5070 Ti=4.8; RTX 5070=3.9; RTX 5060 Ti=2.8; RTX 5060=2.4; RTX 5050=1.7",
         "RTX 4090=6.3; RTX 4080=4.9; RTX 4070 Ti=3.9; RTX 4070 SUPER=3.7; RTX 4070=3.2; RTX 4060 Ti=2.4; RTX 4060=1.95; RTX 4050=1.8",
         "RTX 3090=3.8; RTX 3080=3.3; RTX 3070 Ti=2.7; RTX 3070=2.5; RTX 3060 Ti=2.2; RTX 3060=1.7; RTX 3050=1.3",
-        "RTX 2080 Ti=2.5; RTX 2080=2; RTX 2070=1.7; RTX 2060=1.4; GTX 1080 Ti=2.2; GTX 1080=1.7; GTX 1070=1.4; GTX 1060=0.9; GTX 1660=1.1; GTX 1650=0.7",
+        "RTX 2080 Ti=2.5; RTX 2080=2; RTX 2070=1.7; RTX 2060=1.4; RTX 2050=0.8; GTX 1080 Ti=2.2; GTX 1080=1.7; GTX 1070=1.4; GTX 1060=0.9; GTX 1660=1.1; GTX 1650=0.7",
         "RX 9070=4.2; RX 9060=2.3; RX 7900=4.2; RX 7800=2.8; RX 7700=2.4; RX 7600=1.6; RX 6950=3.4; RX 6900=3; RX 6800=2.6; RX 6750=2.1; RX 6700=1.9; RX 6650=1.5; RX 6600=1.3; RX 6550=0.8; RX 6500=0.8; RX 6400=0.55; RX 6300=0.5; RX 5700=1.6; RX 5600=1.4; RX 5500=0.8",
         "Arc B580=1.9; Arc B570=1.7; Arc A770=1.6; Arc A750=1.5; Arc A580=1.3" };
     static double Speed(Card c)
@@ -104,56 +104,52 @@ static class Hardware
 
     /// The game's darkened edges turn a dim road black: off in Performance for every card (the user's choice, 2026-12-28),
     /// and in all modes without ray tracing, where less light reaches the ground.
-    public static bool DarkEdges(Card c, string mode) { return mode == "performance" || c != null && c.Asked && !c.RayTracing; }
+    public static bool DarkEdges(Card c, string mode) { return mode == "fastest" || mode == "performance" || c != null && c.Asked && !c.RayTracing; }
 
-    /// What differs from the 4 GB settings, by the names in settings.ini.
+    /// What a mode changes for this card, by the names in settings.ini. Everything not named here is the game's own value
+    /// (defaults/settings.ini has "default" for all of them), so a mode only takes away what the card cannot carry, or adds what it has to spare.
     public static Dictionary<string, string> Changes(Card c, string mode)
     {
-        var d = new Dictionary<string, string>(); Action<string> put = t => { foreach (var x in t.Split(';')) { int i = x.IndexOf('='); d[x.Substring(0, i).Trim()] = x.Substring(i + 1).Trim(); } };
-        const string small = "resolution=1280x720; upscaler_mode=performance; crowd_density=25%; traffic_density=25%; decal_quality=low; deepsurface_quality=low";
-        // DLSS needs an RTX card. XeSS runs best on Intel's own cards and FSR runs on all of them.
-        d["upscaler"] = c.Rtx ? "dlss" : c.Intel ? "xess" : "fsr"; if (!c.Nvidia) d["reflex"] = "off";
-        // DLSS starts from 1280x720 at quality (defaults/settings.ini), the user's choice: 18 % faster than 1664x936 at quality. The others sharpen less.
-        if (!c.Rtx) put("resolution=1280x720; upscaler_mode=quality; upscaler_sharpening=0.4");
-        // The picture's size follows how fast the card is, the textures how much memory it has, and neither goes past the monitor.
-        double speed = Speed(c);
-        put("distance_blur=off"); put("distance_haze=off"); // experimental: only for who picks them
+        var d = new Dictionary<string, string>(); Action<string> put = t => { foreach (var x in t.Split(';')) { int i = x.IndexOf('='); if (i > 0) d[x.Substring(0, i).Trim()] = x.Substring(i + 1).Trim(); } };
+        double speed = Speed(c); bool fast = mode == "fastest" || mode == "performance";
+        // What the picture is made with. DLSS needs an RTX card, XeSS runs best on Intel's own cards and FSR on all of them. The game itself stops at 30 frames.
+        put("frame_rate=60; frame_generation=2x; frame_generator=xess; rain_fix=on; first_person=off; ray_reconstruction=off; distance_blur=off; distance_haze=off");
+        d["upscaler"] = c.Rtx ? "dlss" : c.Intel ? "xess" : "fsr"; d["reflex"] = c.Nvidia ? "boost" : "off"; d["upscaler_sharpening"] = c.Rtx ? "0.2" : "0.4";
+        d["texture_upgrades_a_frame"] = mode == "high" || mode == "ultra" ? "40" : "80"; // the game's 5 a frame are made for 30 frames; slower cards need more in each
         if (DarkEdges(c, mode)) put("vignette=off"); // it grows with speed and made the road behind a fast car black at night
-        if (mode == "performance")
-        {
-            put("crowd_density=50%; traffic_density=50%");
-            if (c.Gb < 3.3) put(small); else if (c.Gb > 7.2) put("texture_detail=full; crowd_density=75%; traffic_density=75%"); else if (c.Gb > 5.2) put("texture_detail=1 level down");
-            if (c.Gb > 5.2 && speed >= 1.6) put("resolution=1920x1080; upscaler_mode=balanced; upscaler_sharpening=0.4");
-            return d;
-        }
-        // All modes but Performance: the game's own camera effects and a softer sharpening, the user's choice (2026-12-28); at 20 fps none of them cost a measurable part of a frame.
-        put("depth_of_field=default; motion_blur=default; chromatic_aberration=default; film_grain=default"); if (!DarkEdges(c, mode)) put("vignette=default"); if (c.Rtx) put("upscaler_sharpening=0.2");
-        if (mode != "high" && mode != "ultra")
-        {
-            // Performance Quality: at 4 GB the settings of defaults/settings.ini as they were measured. More memory gives sharper textures, a faster
-            // card a bigger picture, so it never looks worse than Performance. Estimated from the cards' speed, not tried on them.
-            // Measured on a 4 GB RTX laptop, driving at 22 m/s (2026-12-28): 1280x720 ultra quality 16.1 fps, 1600x900 quality 15.0, 1920x1080 quality 12.7; textures one level finer cost no frames.
-            if (c.Rtx) put("upscaler_mode=ultra quality; texture_detail=1 level down");
-            if (c.Gb < 3.3) put(small); else if (c.Gb > 7.2) put("texture_detail=full; crowd_density=75%; traffic_density=75%"); else if (c.Gb > 5.2) put("texture_detail=1 level down");
-            if (c.Gb > 5.2 && speed >= 1.6) put("resolution=1920x1080; upscaler_mode=quality; upscaler_sharpening=" + (c.Rtx ? "0.2" : "0.4"));
-            return d;
-        }
-        d["texture_upgrades_a_frame"] = "40"; // the other two modes are for cards at 15 to 25 frames, which need more a frame (defaults/settings.ini)
-        put(speed < 1.5 ? "resolution=1920x1080; upscaler_mode=performance" : speed < 2.1 ? "resolution=1920x1080; upscaler_mode=balanced" : speed < 3 || c.Gb < 7.2 ? "resolution=1920x1080; upscaler_mode=quality"
-            : speed < 4.4 || c.Gb < 11 ? "resolution=2560x1440; upscaler_mode=balanced" : speed < 6 || c.Gb < 15 ? "resolution=2560x1440; upscaler_mode=quality" : "resolution=3840x2160; upscaler_mode=performance");
-        d["upscaler_sharpening"] = c.Rtx ? "0.2" : "0.4"; int high = ScreenHeight();
+
+        // Memory: textures by what the card has. The game's own limits for people are made for a console with 8 GB.
+        if (c.Gb < 3.3) put("texture_detail=2 levels down"); else if (c.Gb < 7.2) put("texture_detail=" + (mode == "fastest" && c.Gb < 5.2 ? "2 levels down" : "1 level down"));
+        if (c.Gb < 7.2) put("texture_quality=low; people_texture_limit=low; people_props_texture_limit=low; vehicle_texture_limit=low");
+        else if (c.Gb < 11) put("people_texture_limit=medium; people_props_texture_limit=medium");
+
+        // Work: what costs the most frames for the least picture.
+        bool light = fast || c.Gb < 7.2 || speed < 2; if (light) put("directional_shadow_quality=low; shadow_soft_shadows=low; rt_dynamic_shadows=off; object_detail_distance=0.5; grass_lod=0.5; particle_quality=low; subsurface_scatter_quality=low; decal_quality=medium; deepsurface_quality=medium; alpha_transmission=medium"); // the last five at the game's own values: 16.5 instead of 17.5 fps on a 4 GB RTX laptop (2026-12-29)
+        if (fast) put("motion_blur=off; depth_of_field=off; film_grain=off; chromatic_aberration=off");
+        string people = mode == "fastest" ? "50%" : c.Gb > 7.2 ? "75%" : mode == "performance" ? "50%" : "65%"; if (mode == "ultra") people = "85%"; put("crowd_density=" + people + "; traffic_density=" + people);
+
+        // The picture's size follows how fast the card is and never goes past the monitor.
+        if (c.Gb < 3.3) { put("resolution=1280x720; upscaler_mode=performance; crowd_density=25%; traffic_density=25%; decal_quality=low; deepsurface_quality=low"); return d; }
+        bool wide = c.Gb > 5.2 && speed >= 1.6;
+        if (mode == "fastest") { put(wide ? "resolution=1920x1080; upscaler_mode=performance" : "resolution=1280x720; upscaler_mode=" + (c.Rtx ? "balanced" : "quality")); return d; }
+        if (mode == "performance") { put(wide ? "resolution=1920x1080; upscaler_mode=balanced" : "resolution=1280x720; upscaler_mode=quality"); return d; }
+        // Measured on a 4 GB RTX laptop, driving at 22 m/s (2026-12-28): 1280x720 ultra quality 16.1 fps, 1600x900 quality 15.0, 1920x1080 quality 12.7; textures one level finer cost no frames.
+        if (mode != "high" && mode != "ultra") { put(wide ? "resolution=1920x1080; upscaler_mode=quality" : "resolution=1280x720; upscaler_mode=" + (c.Rtx ? "ultra quality" : "quality")); return d; }
+
+        put(speed < 3 || c.Gb < 7.2 ? "resolution=1920x1080; upscaler_mode=quality" : speed < 4.4 || c.Gb < 11 ? "resolution=2560x1440; upscaler_mode=balanced" : speed < 6 || c.Gb < 15 ? "resolution=2560x1440; upscaler_mode=quality" : "resolution=3840x2160; upscaler_mode=performance");
+        int high = ScreenHeight();
         if (high > 0 && high < 1440 && d["resolution"] != "1920x1080") put("resolution=1920x1080; upscaler_mode=quality");
         else if (high > 0 && high < 2160 && d["resolution"] == "3840x2160") put("resolution=2560x1440; upscaler_mode=quality");
-        // The names have to hold (the user, 2026-12-28): Quality never upscales from less than "balanced", Ultra Quality a step finer than Quality would.
-        d["upscaler_mode"] = d["upscaler_mode"] == "performance" ? "balanced" : mode == "ultra" ? "quality" : d["upscaler_mode"]; if (d["resolution"] == "1920x1080" && c.Gb > 5.2 && speed >= 1.6) d["upscaler_mode"] = "quality"; // Performance Quality has that on these cards
-        if (mode == "high") { put("texture_detail=1 level down; crowd_density=75%; traffic_density=75%; vehicle_hd_count=2"); if (c.Gb > 7.2) put("texture_detail=full; people_texture_limit=medium; people_props_texture_limit=medium; vehicle_texture_limit=medium; weapon_texture_limit=medium; directional_shadow_quality=medium; particle_quality=medium"); return d; }
-        put("texture_detail=full; crowd_density=85%; traffic_density=85%; object_detail_distance=0.75; grass_lod=0.75; vehicle_hd_count=3; " + All("medium"));
+        // The names have to hold: Quality never upscales from less than "balanced", Ultra Quality a step finer than Quality would.
+        d["upscaler_mode"] = d["resolution"] == "1920x1080" && speed < 1.6 ? "balanced" : d["upscaler_mode"] == "performance" ? "balanced" : mode == "ultra" ? "quality" : d["upscaler_mode"];
+        if (mode == "high") { put("vehicle_hd_count=2"); return d; }
+        put("vehicle_hd_count=3");
+        if (c.Gb >= 11) put("people_texture_limit=high; people_props_texture_limit=high; vehicle_texture_limit=high; weapon_texture_limit=high; texture_quality=high");
         if (c.Gb >= 11 && speed >= 3)
         {
-            put("object_detail_distance=1; grass_lod=1; vehicle_hd_count=4; decal_quality=high; " + All("high")); if (speed >= 4.4) put("rt_dynamic_shadows=on; rt_lod_light_shadows=on");
+            put("vehicle_hd_count=4; " + All("high")); if (speed >= 4.4) put("rt_lod_light_shadows=on");
             if (Environment.ProcessorCount >= 16) put("crowd_density=100%; traffic_density=100%"); // people and cars are the processor's work
         }
-        else if (c.Gb >= 11) put("texture_quality=high; people_texture_limit=high; people_props_texture_limit=high; vehicle_texture_limit=high; weapon_texture_limit=high"); // much memory on a slower card: sharp textures, the rest as with 8 GB
         d["rt_directional_shadows"] = "low"; // above low the shade of leaves becomes one solid patch and hair can glow in the sun, for 6 % fewer frames (measured by the port Suspect on an RTX 3070)
         return d;
     }
@@ -170,23 +166,30 @@ static class Hardware
         return string.Join("; ", "bvh_quality rt_directional_shadows rt_local_shadows texture_quality people_texture_limit people_props_texture_limit shadow_soft_shadows subsurface_scatter_quality hair_gpu_memory_budget local_shadow_quality reflection_quality directional_shadow_quality particle_quality vehicle_texture_limit weapon_texture_limit".Split(' ').Select(k => k + "=" + q));
     }
     /// The mode that suits the card. A GTX card has no ray tracing the game can use, whatever its memory.
-    /// AMD's 4 GB cards (RX 6400 to 6550M) and graphics built into a processor reach the PC's memory over few lanes: Performance.
-    /// The others by memory, the user's ladder (2026-12-28): RTX 4 to 6 GB Performance Quality, 8 GB Quality, 12 GB and more Ultra Quality;
-    /// AMD's 8 to 12 GB Performance Quality, 16 GB Quality, RX 7900 and 9070 Ultra Quality. Cards too slow for their step (such as an
+    /// AMD's 4 GB cards (RX 6400 to 6550M) and graphics built into a processor reach the PC's memory over few lanes: Ultra Performance.
+    /// The others by memory, the user's ladder (2026-12-28): RTX 4 to 6 GB Balanced, 8 GB Quality, 12 GB and more Ultra Quality;
+    /// AMD's 8 to 12 GB Balanced, 16 GB Quality, RX 7900 and 9070 Ultra Quality. Cards too slow for their step (such as an
     /// RTX 3050 8 GB or 3060 12 GB) start one lower. AMD's cards trace rays slower.
     public static string Mode(Card c)
     {
-        if (c.Asked && !c.RayTracing || c.BuiltIn || c.Gb < (c.Nvidia ? 3.3 : 5.2)) return "performance";
+        if (c.Asked && !c.RayTracing || c.BuiltIn || c.Gb < (c.Nvidia ? 3.3 : 5.2)) return "fastest";
         double speed = Speed(c) * (c.Amd ? 0.75 : 1); if (c.Gb >= 11 && speed >= 3) return "ultra";
-        return c.Gb >= (c.Nvidia ? 7.2 : 15) && speed >= 1.5 && !c.Intel ? "high" : "balanced";
+        return c.Gb >= (c.Nvidia ? 7.2 : 15) && speed >= 1.5 && !c.Intel ? "high" : speed < 1 ? "performance" : "balanced";
     }
     /// What stands against a mode on this card, or null.
     public static string Against(Card c, string mode)
     {
-        if (mode != "performance" && c.Asked && !c.RayTracing) return "This card has no ray tracing the game can use, so it is left out in every mode.";
+        if (mode != "fastest" && c.Asked && !c.RayTracing) return "This card has no ray tracing the game can use, so it is left out in every mode.";
         double needs = mode == "high" ? 7.2 : mode == "ultra" ? 11 : 0; return c.Gb >= needs ? null : App.Name(mode) + " is made for cards with " + (mode == "high" ? "8" : "12") + " GB or more. With " + Math.Round(c.Gb) + " GB expect low frame rates.";
     }
 
+    /// The console the game thinks it runs on: Series S for every card, as all tests were made with it. Series X stays the player's own choice.
+    public static string Console(Card c) { return "series-s"; }
+    /// Everything for this card in one go: the mode, its settings with the frame cap, the console and the limits.
+    public static void Automatic(Card c)
+    {
+        Fit(c); foreach (var k in new[] { "keep_fps", "card_limit" }) App.Config.Set("game", k, "auto"); App.Config.Set("game", "console", Console(c)); App.Config.Save(); GameSettings.Load();
+    }
     /// Puts the settings for this card in place. The old ones are kept as a backup.
     public static void Fit(Card c)
     {
@@ -224,7 +227,7 @@ static class Hardware
     {
         string s = c.Gb.ToString("0.0", CultureInfo.InvariantCulture) + " GB of video memory. ";
         if (c.Asked && !c.MeshShaders) return s + "It has no mesh shaders, which the game needs, so the game will probably not run on it.";
-        if (c.Asked && !c.RayTracing) return s + "It has no ray tracing the game can use, so it is left out in every mode. Performance suits it best.";
+        if (c.Asked && !c.RayTracing) return s + "It has no ray tracing the game can use, so it is left out in every mode. Ultra Performance suits it best.";
         return s + (c.Gb < 5.2 ? "The game is made for 8 GB or more, so expect low frame rates in busy streets." : c.Gb < 7.2 ? "Enough for the game with careful settings." : "Enough for higher settings.");
     }
 }

@@ -153,7 +153,7 @@ const LAYOUT: &[Page_] = &[
         Icon::Pad,
         &[
             ("look.section.mouse", &["+sensitivity", "+invert_y", "+wheel_invert"]),
-            ("look.section.camera", &["first_person", "+vehicle_auto_center"]),
+            ("look.section.camera", &["first_person", "fov_on_foot", "fov_in_vehicle", "+vehicle_auto_center"]),
             ("look.section.vehicle", &["*keyboard_driving"]),
             ("look.section.pad", &["+controls", "+prompts", "+ds_triggers", "+ds_trigger_strength", "+ds_lightbar", "+ds_haptics", "+haptics_gain", "+ds_speaker"]),
         ],

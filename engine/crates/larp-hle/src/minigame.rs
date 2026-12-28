@@ -104,6 +104,24 @@ static NOW_US: AtomicU64 = AtomicU64::new(0);
 /// Looked at no more often than this; the answer holds for a slow frame or two.
 const EVERY_US: u64 = 15_000;
 const HOLD_US: u64 = 400_000;
+/// Since when no camera control has been on without a break; 0 while one is.
+static NO_CAMERA_SINCE: AtomicU64 = AtomicU64::new(0);
+/// Ordinary play has the camera's controls off for a moment too (0.3 and 0.7 s were measured on foot). The mouse
+/// left the camera for that long and what it had moved was lost, a hitch in turning. So it has to last.
+const NO_CAMERA_LASTS_US: u64 = 1_500_000;
+
+/// The next [`NO_CAMERA_SINCE`].
+fn since(before: u64, off: bool, now: u64) -> u64 {
+    match (off, before) {
+        (false, _) => 0,
+        (true, 0) => now.max(1),
+        (true, at) => at,
+    }
+}
+
+fn lasts(since: u64, now: u64) -> bool {
+    since != 0 && now.saturating_sub(since) >= NO_CAMERA_LASTS_US
+}
 
 fn ptr_ok(at: u64) -> bool {
     at >= 0x1_0000 && (at >> 47) == 0 && (at & 3) == 0
@@ -115,6 +133,7 @@ pub fn right_stick() -> bool {
     let now = now();
     now & KNOWN != 0
         || (now & NO_CAMERA != 0
+            && lasts(NO_CAMERA_SINCE.load(Relaxed), crate::mousehook::now_us())
             && crate::vehicle::seat() == crate::vehicle::Seat::None
             && !crate::vehicle::is_cinematic_camera_active())
 }
@@ -232,6 +251,7 @@ unsafe extern "C" fn update(_: *mut Regs) {
         give(base + LOCK);
         found
     };
+    NO_CAMERA_SINCE.store(since(NO_CAMERA_SINCE.load(Relaxed), found & NO_CAMERA != 0, now), Relaxed);
     NOW.store(found, Relaxed);
     NOW_US.store(now.max(1), Relaxed);
     if found != before {
@@ -274,6 +294,16 @@ pub unsafe fn install(base: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moment_without_the_camera_is_no_minigame() {
+        let mut at = 0;
+        for (ms, off, minigame) in [(0, true, false), (700, true, false), (715, false, false), (730, true, false), (2100, true, false), (2300, true, true), (2315, false, false)] {
+            let now = 5_000_000 + ms * 1000;
+            at = since(at, off, now);
+            assert_eq!(lasts(at, now), minigame, "{ms} ms");
+        }
+    }
 
     /// The title's tables with these controls on: pad part, name, enabled.
     fn on(controls: &[(u32, u32, bool)], before: u8) -> u8 {

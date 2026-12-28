@@ -16,11 +16,14 @@
 
 ## What you get
 
-- **Four modes, one engine.** Pick the one for your card, or let Potato pick
+- **Five modes, one engine.** Every mode starts from the game's own settings and changes only what the card needs
+- **One button for everything.** "Set everything for me" picks the mode, settings and frame cap for your card, with an undo
 - **Lighter heavy scenes.** When the frame rate drops, far and small things become simpler until the scene is light again
 - **Frame generation.** XeSS by default, with FSR and DLSS as options
 - **Fewer stutters.** Shaders are prepared before you play
 - **Its own menu in the game.** `F10` for settings, restart and quit, `F9` for the performance panel
+- **First person view,** on foot and driving, as wide as you like. The width is based on [Native First Person](https://github.com/0xAuro/NativeFirstPerson) by 0xAuro
+- **Update check for your mods** from their own GitHub pages
 - **Save copies.** One is made at every start
 
 ## Start
@@ -35,14 +38,15 @@ Windows may warn about an unknown publisher, as the files are not signed. `SHA25
 
 | Mode | For | Ray tracing |
 | --- | --- | --- |
-| Performance | GTX series, any VRAM<br>RX 400 to 5000 series, any VRAM | off |
-| **Performance Quality** | RTX 20 to 50 series, 4 to 6 GB<br>RX 6000 to 9000 series, 8 to 12 GB<br>Arc series, 6 to 16 GB | on |
+| Ultra Performance | GTX series, any VRAM<br>RX 400 to 5000 series, any VRAM<br>any card that needs the most fps | off |
+| Performance | RTX 2050, or any RTX for more speed<br>RX 6400 to 6600 series | on |
+| **Balanced** | RTX 20 to 50 series, 4 to 6 GB<br>RX 6700 to 9060 series, 8 to 12 GB<br>Arc series, 6 to 16 GB | on |
 | Quality | RTX 20 to 50 series, 8 to 10 GB<br>RX 6000 to 7000 series, 16 GB | on |
 | Ultra Quality | RTX 30 to 50 series, 12 to 32 GB<br>RX 7900 to 9070 series, 16 to 24 GB | on |
 
 ## Good to know
 
-- Tested on one PC: an RTX 3050 laptop with 4 GB, in Performance Quality. The other modes have not been played on the cards they are for
+- Tested on one PC: an RTX 3050 laptop with 4 GB, mostly in Balanced. The other modes have not been played on the cards they are for
 - There the game itself drew about 22 frames a second in the last test, before frame generation. Very busy places can be much slower;
   the [changelog](CHANGELOG.md) has the figures
 - The card needs mesh shaders. GTX 10 and older, and RX 5000 and older, do not have them and will most likely not work
@@ -53,6 +57,12 @@ Windows may warn about an unknown publisher, as the files are not signed. `SHA25
 The engine is a **modified version of open source code** (GPL-3.0), based on [larp](https://github.com/larpcity/larp). It is not an
 official release of any other project. What was changed, and when, is in
 [engine/POTATO-CHANGES.md](engine/POTATO-CHANGES.md); the authors are named in [NOTICE](NOTICE) and [CREDITS.md](CREDITS.md).
+
+## Thanks
+
+- [Kerosene](https://github.com/ACDevkit/Kerosene) by ACDevkit and [ViceHook](https://github.com/0x000NULL/vicehook) by 0x000NULL: the trainer and script hook
+  that the Mods tab can get for you (both MIT). They are not part of Potato and come from their own pages
+- [Native First Person](https://github.com/0xAuro/NativeFirstPerson) by 0xAuro (GPL-3.0): the first person view width and its button in the camera menu
 
 ## Build
 

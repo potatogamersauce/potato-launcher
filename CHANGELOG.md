@@ -1,4 +1,4 @@
-# Potato 5.0.8
+# Potato 5.0.9
 
 An Xbox Series compatibility launcher and engine for Windows, tuned for graphics cards with 4 GB. Made by Alyong.
 
@@ -6,6 +6,88 @@ It is built for and tested with **one game**, the one whose program is `game_sca
 
 Unofficial fan project. It contains no game files and does not get you the game. Not made, approved or supported by Microsoft, the
 makers of the game, or the authors of the projects it is based on.
+
+## New in 5.0.9
+
+**Five modes, and one button that sets everything**
+
+- **New modes: Ultra Performance, Performance, Balanced, Quality and Ultra Quality.** Every mode now starts from the game's own settings and
+  changes only what your card needs. Before, all modes came from the settings I had made for a 4 GB card, so strong cards got less picture
+  than they could show
+- **Balanced** is the old Performance Quality. **Performance** is new: it keeps ray tracing, but draws a smaller picture and fewer people and
+  cars. **Ultra Performance** is the old Performance: no ray tracing
+- **Set everything for me:** one click on the Play page picks the mode for your card and sets the picture, upscaler, frame generation, frame
+  cap and console mode. **Undo** brings your own settings back
+- **Your settings stay.** The modes are renamed for you, and what you changed yourself is kept until you press the button
+
+Real frames a second on my RTX 3050 laptop, at the same place with the same save, before frame generation:
+
+| Mode | Real fps | Ray tracing |
+| --- | --- | --- |
+| **Ultra Performance** | about 27 | off |
+| **Performance** | about 21 | on |
+| Balanced | 17 to 18 | on |
+| Quality | about 15 | on |
+| Ultra Quality | about 14 | on |
+
+Frame generation roughly doubles what you see. Balanced is about as fast as 5.0.8. The extra speed is in the two modes below it.
+
+**"5.0.8 is slower than 5.0.7":** I took that seriously and measured both five times. On average 5.0.7 had 18.1 real fps
+(16.5 to 19.7 in single runs) and 5.0.8 had 17.3 (16.5 to 17.8). So 5.0.8 was a little lower, but the same version differs by more than that from
+one start to the next, so I can neither prove nor rule out a small loss. 5.0.8 changed only the controls, nothing in the graphics. But there was a
+real mouse bug since 5.0.7, see below.
+
+**First person view**
+
+- **It is in the game's own camera menu now:** hold Z, or D-pad down on a controller, and press the button shown for first person. F7, V and the
+  F10 menu still work
+- You can now choose how wide you see in first person, on foot and while driving, from 70 to 120 degrees. It is 90 at first. Find it in Settings
+  under Effects, or in the F10 menu, and change it while you play.
+- Aiming, cutscenes and camera changes keep the game's own view
+- This is based on **[Native First Person](https://github.com/0xAuro/NativeFirstPerson) by 0xAuro** (GPL-3.0). It is built into the engine, so you
+  need no plugin for it. Thank you, 0xAuro!
+
+**Mouse**
+
+- **Fixed: the camera lost the mouse for a moment while walking, which felt like jitter.** It came in with 5.0.7. The game switches its camera
+  control off for a few tenths of a second now and then, and Potato took that for a minigame. Thank you for the report!
+
+**Play page and System check**
+
+- **Frame cap** (30, 40 or 60, and 120 on fast screens) and **console mode** (Series S or X) are now on the Play page. Series X needs a card with
+  8 GB or more, and Potato says so
+- **Fix everything** in System check shows what your PC lacks and does it for you: settings for your card, the fast graphics card for the game,
+  graphics scheduling, a longer driver time limit, missing upscaling files and shaders. It asks before it changes anything in Windows
+- Picture look and far detail moved from the Play page to Settings, so that Play shows only what matters
+- Settings say "(default)" for the value your mode uses
+
+**Mods**
+
+- **Get Kerosene and ViceHook with one click** on the Mods tab. The newest version comes straight from its maker's page and is checked before it
+  is used. Mods stay off until you want them
+- **Credits:** [Kerosene](https://github.com/ACDevkit/Kerosene) is made by ACDevkit and [ViceHook](https://github.com/0x000NULL/vicehook) by 0x000NULL. Thank you both!
+- **Update check for every mod you use, when Potato opens.** The Mods tab shows how many are new. Kerosene, ViceHook, VISE and Native First Person
+  are known. For other mods Potato looks for the GitHub page in the mod's own file, and if there is none you can enter it. Nothing is
+  updated until you click it, every file is checked, and the old version is kept so you can undo it
+- ViceHook that came with Kerosene is still updated together with Kerosene, because the two have to match
+
+**Tested on my PC** (RTX 3050 laptop, 4 GB): all five modes, 15 minutes in Balanced through the city, drives, night, the club and the swamp without a
+crash or an error, first person on foot and driving, the camera menu, the automatic button with undo, getting Kerosene and ViceHook, and the
+update from 5.0.8. My card reached 87 degrees and slowed itself down in the longer drives, down to about 14 real fps
+
+**Not tested, please tell me how it runs:** the mouse fix with a real mouse over a long time, the parts of Fix everything that change Windows, and the modes on the cards they are made for (GTX, RTX 2050, RTX with 6 GB or more, AMD, Intel Arc). Their
+settings are my best estimate. Also first person together with the Native First Person plugin: use only one of the two.
+
+**Still open**
+
+- Sometimes the sunlight near you goes dark and the dark area follows you. I have seen it, but could not find the cause yet. If you get it,
+  press "Save logs as a zip" on the Sessions page and send it to me
+- Wide dark edges behind the character near walls, and shadows that flicker while driving
+- Road textures that load late, and rough trees far away, on cards with 4 GB
+- Button delay in heavy scenes. I tried a new way to read buttons later in the frame. It cost frames, so I left it out
+- What was open in 5.0.7 and 5.0.8 is still open
+
+Updating: your saves, settings, keys, mods and prepared shaders stay, and nothing has to be prepared again.
 
 ## New in 5.0.8
 
@@ -354,8 +436,8 @@ keys, mods and prepared shaders stay. With the portable version, unzip over the 
 | File | What it is |
 | --- | --- |
 | `Potato-Setup.exe` | Installer. Choose a folder, then your game's folder |
-| `Potato-5.0.8-portable.zip` | The same without installing: unzip it into an empty folder and start `Potato.exe` |
-| `Potato-5.0.8-source.zip` | The complete source code of this release |
+| `Potato-5.0.9-portable.zip` | The same without installing: unzip it into an empty folder and start `Potato.exe` |
+| `Potato-5.0.9-source.zip` | The complete source code of this release |
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. Compare the file with `SHA256SUMS.txt` before
 you run it.
@@ -369,7 +451,8 @@ you run it.
 
 ## What it does
 
-- Four modes: Performance (no ray tracing, GTX), Performance Quality (RTX 4 to 6 GB), Quality (RTX 8 to 10 GB), Ultra Quality (RTX 12 GB and more)
+- Five modes: Ultra Performance (no ray tracing, GTX), Performance (RTX 2050 and other light cards), Balanced (RTX 4 to 6 GB), Quality (RTX 8 to 10 GB),
+  Ultra Quality (RTX 12 GB and more), and one button that sets everything for your card
 - In heavy scenes far and small things become simpler until the scene is light again
 - The world map and menus run at up to 60 frames a second
 - Frame generation with XeSS (default), FSR or DLSS, its own menu (F10) and performance panel (F9)
@@ -377,18 +460,18 @@ you run it.
 
 ## Know before you use it
 
-- Tested on one PC only: RTX 3050 laptop 4 GB, i5-11400H, 24 GB RAM, in Performance Quality, drawn at 1280x720 and shown at 1920x1080
+- Tested on one PC only: RTX 3050 laptop 4 GB, i5-11400H, 24 GB RAM, mostly in Balanced, drawn at 1280x720 and shown at 1920x1080
 - There the game itself draws about 20 to 29 frames a second on foot, 15 to 19 on drives and 12 to 14 in a five-star chase with
   explosions. Frame generation roughly doubles what you see. In 37 minutes without a break it did not crash or get slower
 - Streets are fuller than in 5.0.6 while driving, and that costs frames. If you prefer speed, lower **Crowd density** and
   **Traffic density** in Settings
 - Now and then the character does not raise a weapon for a few seconds after switching. The cause is not known yet
-- The other three modes have not been played on the cards they are meant for
+- The other modes have not been played on the cards they are meant for
 - OptiScaler was tested on the same PC with DLSS, XeSS and FSR as its upscaler, not on AMD or Intel cards, and not with its own frame
   generation
 - **Laptops: heat costs frames.** On my test laptop the card reaches 87 degrees and then uses only about half of its power. A cooling
   pad, clean fans and the fan profile of your laptop's maker can give more frames a second than any setting
-- **GTX 10 and older, and RX 5000 and older, have no mesh shaders, which the game needs.** They belong to Performance by their speed, but
+- **GTX 10 and older, and RX 5000 and older, have no mesh shaders, which the game needs.** They belong to Ultra Performance by their speed, but
   Potato will most likely say that the game cannot run on them. GTX 16, RTX, RX 6000 and Intel Arc have them
 - The crash `0xC0000409` came only now and then, so no test can prove it is gone for good. If the game still closes by itself, send
   the crash code Potato shows

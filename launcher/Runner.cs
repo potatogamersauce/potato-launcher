@@ -71,7 +71,7 @@ class Runner
         if (Hardware.Chosen != "") env["LARP_CARD"] = Hardware.Chosen; // the card the player picked on the Play page
         if (App.NoRays(mode)) env["LARP_RT_OFF"] = "1"; // SoftwareRTMode
         // Below this many frames a second far and small things are thinned until the scene is light again.
-        string floor = App.Get("game", "keep_fps", "auto"); env["LARP_FLOOR_FPS"] = floor != "auto" ? floor : mode == "high" ? "22" : mode == "ultra" ? "28" : mode == "performance" ? "20" : "18";
+        string floor = App.Get("game", "keep_fps", "auto"); env["LARP_FLOOR_FPS"] = floor != "auto" ? floor : mode == "high" ? "22" : mode == "ultra" ? "28" : mode == "fastest" ? "24" : mode == "performance" ? "20" : "18";
         string own = GameSettings.Own(); if (own != "") env["LARP_OWN_CHOICES"] = own; // the player's own values stay as they are
         if (Radeon.Safe) { env["LARP_NO_LIVE_QUADS"] = "1"; env["LARP_LOOP_REPORT"] = "0"; } // the second keeps these shaders apart from the others
         env["LARP_FAULT_ADDRESS"] = "1"; env["LARP_RESTART_FILE"] = AgainFile; env["LARP_ONLY_DRAWN"] = "1";
@@ -221,11 +221,11 @@ class Shaders
     static string Stamp(string mode)
     {
         var f = new FileInfo(App.EngineExe(mode)); if (!f.Exists) return ""; string id = Path.Combine(f.DirectoryName, "shaders.id"), own = Path.Combine(f.DirectoryName, "shaders-no-rays.id");
-        if (App.Store(mode) == "performance" && File.Exists(own)) id = own; // the mode without ray tracing draws with shaders of its own
+        if (App.Store(mode) == "fastest" && File.Exists(own)) id = own; // the mode without ray tracing draws with shaders of its own
         try { if (File.Exists(id)) return "id " + File.ReadAllText(id).Trim() + " " + App.Console + (Radeon.Safe ? " radeon" : ""); } catch (IOException) { }
         return f.Length + " " + f.LastWriteTimeUtc.Ticks + " " + App.Console;
     }
-    static string Marker(string mode, bool all) { return Path.Combine(App.CacheDir(mode), (all ? "prepared-all" : "prepared") + (App.Store(mode) == "performance" ? "-performance" : "") + ".txt"); }
+    static string Marker(string mode, bool all) { return Path.Combine(App.CacheDir(mode), (all ? "prepared-all" : "prepared") + (App.Store(mode) == "fastest" ? "-performance" : "") + ".txt"); }
     /// True when this mode's shaders were prepared for the engine files that are there now.
     public static bool Ready(string mode, bool all = false) { try { string had = File.ReadAllText(Marker(mode, all)).Trim(), now = Stamp(mode); return had == now; } catch { return false; } }
     public static void Mark(string mode, bool all = false) { try { Put(Marker(mode, all), Stamp(mode)); if (all) Put(Marker(mode, false), Stamp(mode)); } catch { } }

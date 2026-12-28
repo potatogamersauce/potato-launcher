@@ -16,7 +16,7 @@ using System.Web.Script.Serialization;
 static class App
 {
     public const string TitleId = "7952987A";
-    public static string Root, Version = "5.0.8";
+    public static string Root, Version = "5.0.9";
     public static IniFile Config;      // potato.ini
     public static bool Quiet;
 
@@ -24,17 +24,28 @@ static class App
     public static string Get(string s, string k, string or) { var v = Config.Get(s, k); return v ?? or; }
     public static void Put(string s, string k, string v) { Config.Set(s, k, v); Config.Save(); }
 
-    /// The four modes. They share one engine; what differs is ray tracing and the settings that go with a card.
-    public static readonly string[] Modes = { "performance", "balanced", "high", "ultra" };
+    /// The five modes. They share one engine; what differs is ray tracing and the settings that go with a card. "fastest" is shown as Ultra Performance.
+    public static readonly string[] Modes = { "fastest", "performance", "balanced", "high", "ultra" };
     public static string Mode { get { var m = Get("potato", "mode", "balanced").ToLowerInvariant(); return Modes.Contains(m) ? m : "balanced"; } }
     /// The modes share one store of shaders. Those for light and shadow differ by ray tracing, so there are two sets to prepare.
-    public static string[] Stores { get { return NoRays("balanced") ? new[] { "performance" } : NoRays("performance") ? new[] { "balanced", "performance" } : new[] { "balanced" }; } }
-    public static string Store(string mode) { return NoRays(mode) ? "performance" : "balanced"; }
-    /// auto, on or off: ray tracing left out in the Performance mode. The other modes only leave it out on a card that cannot do it.
+    public static string[] Stores { get { return NoRays("balanced") ? new[] { "fastest" } : NoRays(Mode) ? new[] { "balanced", "fastest" } : new[] { "balanced" }; } }
+    public static string Store(string mode) { return NoRays(mode) ? "fastest" : "balanced"; }
+    /// auto: Ultra Performance has no ray tracing. on: Performance has none either. off: every mode has it where the card can do it.
     public static string SoftwareRt { get { string v = Get("game", "SoftwareRTMode", "auto").Trim().ToLowerInvariant(); return v == "on" || v == "off" ? v : "auto"; } }
     /// Whether every ray misses in this mode: always on a card that cannot trace rays (whatever is chosen, as it could
-    /// not run otherwise), on others only in Performance when it was switched on, or when the card could not be asked.
-    public static bool NoRays(string mode) { var c = Hardware.Best(); if (c != null && c.Asked && !c.RayTracing) return true; return mode == "performance" && (SoftwareRt == "on" || c == null || !c.Asked); }
+    /// not run otherwise), on others in Ultra Performance unless it was switched off, and in Performance when it was switched on.
+    public static bool NoRays(string mode) { var c = Hardware.Best(); if (c != null && c.Asked && !c.RayTracing) return true; return mode == "fastest" ? SoftwareRt != "off" || c == null || !c.Asked : mode == "performance" && SoftwareRt == "on"; }
+    /// From 5.0.9 on there are five modes. Performance without ray tracing became Ultra Performance, and Performance Quality is called
+    /// Balanced. Nobody's settings change: the files the modes kept only get their new names.
+    static void FiveModes(string m)
+    {
+        var c = Hardware.Best(); bool none = c == null || c.Asked && !c.RayTracing || SoftwareRt == "on";
+        Action<string, string> move = (from, to) => { string a = Path.Combine(GameSettings.SetsDir, "Mode " + from + ".ini"), b = Path.Combine(GameSettings.SetsDir, "Mode " + to + ".ini"); if (File.Exists(a) && !File.Exists(b)) File.Move(a, b); };
+        if (Config.Path == null || !Quiet) { move("Performance Quality", "Balanced"); if (none) move("Performance", "Ultra Performance"); }
+        if (none && m == "performance") Config.Set("potato", "mode", "fastest");
+        if (SoftwareRt == "on") Config.Set("game", "SoftwareRTMode", "auto");
+        Config.Set("potato", "modes", "5"); Config.Save();
+    }
     /// Before version 5 the modes were quality, speed and stable.
     public static void Upgrade()
     {
@@ -43,8 +54,9 @@ static class App
         string m = Get("potato", "mode", "");
         // Up to 5.0.4 Performance had no ray tracing on any card. Who plays in it keeps that.
         if (Config.Get("game", "SoftwareRTMode") == null) { Config.Set("game", "SoftwareRTMode", m == "performance" ? "on" : "auto"); Config.Save(); }
-        if (Modes.Contains(m) && Get("potato", "modes", "") == "4") return;
-        Config.Set("potato", "mode", m == "speed" || m == "performance" ? "performance" : Modes.Contains(m) ? m : "balanced"); Config.Set("potato", "modes", "4");
+        if (Get("potato", "modes", "") == "4" && Modes.Contains(m)) { FiveModes(m); return; }
+        if (Modes.Contains(m) && Get("potato", "modes", "") == "5") return;
+        Config.Set("potato", "mode", m == "speed" || m == "performance" ? "fastest" : Modes.Contains(m) ? m : "balanced"); if (SoftwareRt == "on") Config.Set("game", "SoftwareRTMode", "auto"); Config.Set("potato", "modes", "5");
         foreach (var k in new[] { "overlay", "pad_shortcut" }) Config.Set("potato", k, null);
         foreach (var s in new[] { "speed", "stable" }) foreach (var kv in Config.Items(s)) Config.Set(s, kv.Key, null);
         Config.Save();
@@ -70,7 +82,7 @@ static class App
     public static string KeysFile(string mode) { return Path.Combine(Root, "controls.ini"); }
     public static string Console { get { return Get("game", "console", "series-s") == "series-x" ? "series-x" : "series-s"; } }
     public static string LogsDir { get { return Path.Combine(Root, "logs"); } }
-    public static string Name(string mode) { return mode == "balanced" ? "Performance Quality" : mode == "high" ? "Quality" : mode == "ultra" ? "Ultra Quality" : char.ToUpperInvariant(mode[0]) + mode.Substring(1); }
+    public static string Name(string mode) { return mode == "fastest" ? "Ultra Performance" : mode == "high" ? "Quality" : mode == "ultra" ? "Ultra Quality" : char.ToUpperInvariant(mode[0]) + mode.Substring(1); }
 
     public static void Log(string text)
     {
@@ -192,7 +204,7 @@ static class Catalog
         "Effects|Blur|depth_of_field motion_blur motion_blur_limit motion_blur_scale",
         "Effects|Picture filter|color_filter color_filter_strength filter_vibrance filter_contrast filter_sharpen",
         "Effects|Camera lens|light_glow lens_flares lens_flares_screen_res_div_exponent vignette film_grain chromatic_aberration",
-        "Effects|View|first_person",
+        "Effects|First person|first_person fov_on_foot fov_in_vehicle",
         "Controls|Input|controls prompts larp_aim_assist larp_lmb_melee",
         "Controls|PlayStation controller|larp_dualsense ds_triggers ds_trigger_strength ds_haptics haptics_gain ds_speaker ds_lightbar",
         "Performance panel|Panel|perf_overlay panel_scale panel_corner panel_opacity panel_color panel_small_detail advisor",
@@ -321,7 +333,7 @@ static class GameSettings
         Action<string, string> more = (f, mode) =>
         {
             if (!File.Exists(f)) return; var i = IniFile.Load(f, false); bool changed = false;
-            string now = mode == "performance" ? "50%" : mode == "high" ? "75%" : mode == "ultra" ? "85%" : "65%";
+            string now = mode == "performance" || mode == "fastest" ? "50%" : mode == "high" ? "75%" : mode == "ultra" ? "85%" : "65%";
             foreach (var k in new[] { "crowd_density", "traffic_density" })
             {
                 string v = i.Get(null, k);
@@ -383,6 +395,8 @@ static class GameSettings
         foreach (var m in App.Modes) { string f = ModeFile(m); if (!File.Exists(f)) continue; string to = Path.Combine(SetsDir, "Backup " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + " " + App.Name(m) + ".ini"); if (File.Exists(to)) File.Delete(to); File.Move(f, to); }
     }
     static string ModeFile(string mode) { return Path.Combine(SetsDir, "Mode " + App.Name(mode) + ".ini"); }
+    /// The settings in use, put away for a mode, so choosing that mode again brings them back.
+    public static void PutAway(string mode) { Directory.CreateDirectory(SetsDir); if (File.Exists(FilePath)) File.Copy(FilePath, ModeFile(mode), true); }
     public static Setting Find(string key) { return Catalog.All.FirstOrDefault(s => s.A.k == key); }
     public static string Keep()
     {
@@ -391,9 +405,9 @@ static class GameSettings
     }
     /// The settings Potato has for this card. The ones in use now are kept as a backup.
     static IniFile Made(string kind) { var f = IniFile.Load(DefaultPath, false); var c = Hardware.Best(); if (c != null) { Change(f, Hardware.Changes(c, App.Mode)); if (kind != null) Change(f, Hardware.Preset(c, kind)); } return f; }
-    static bool Free(string k) { return k == "frame_generation" || k == "frame_generator" || k == "rain_fix" || k == "first_person"; } // chosen on their own, so a look leaves them alone
+    static bool Free(string k) { return k == "frame_generation" || k == "frame_generator" || k == "rain_fix" || k == "first_person" || k == "fov_on_foot" || k == "fov_in_vehicle"; } // chosen on their own, so a look leaves them alone
     /// The look in use: "faster", "card" or "sharper". Null when the settings are the player's own.
-    public static string Look() { foreach (var k in new[] { "card", "faster", "sharper" }) { var f = Made(k == "card" ? null : k); if (f.Items(null).All(kv => Free(kv.Key) || string.Equals(file.Get(null, kv.Key), kv.Value, StringComparison.OrdinalIgnoreCase))) return k; } return null; }
+    public static string Look() { foreach (var k in new[] { "card", "faster", "sharper" }) { var f = Made(k == "card" ? null : k); if (f.Items(null).All(kv => Free(kv.Key) || string.Equals(file.Get(null, kv.Key) ?? "default", kv.Value, StringComparison.OrdinalIgnoreCase))) return k; } return null; }
     /// The settings the player chose by hand: they differ from what Potato has for this card and are not one of its looks.
     /// The engine leaves these alone when it thins a heavy scene, so what is set here is what is seen.
     public static string Own()
@@ -649,7 +663,7 @@ class Session
         var l = new List<Session>(); if (!Directory.Exists(App.LogsDir)) return l;
         foreach (var f in Directory.GetFiles(App.LogsDir, "play-*.log").OrderByDescending(f => f))
         {
-            var m = Regex.Match(System.IO.Path.GetFileName(f), @"^play-(\d{8}-\d{6})-(performance|balanced|high|ultra|quality|speed|stable)\.log$"); if (!m.Success) continue;
+            var m = Regex.Match(System.IO.Path.GetFileName(f), @"^play-(\d{8}-\d{6})-(fastest|performance|balanced|high|ultra|quality|speed|stable)\.log$"); if (!m.Success) continue;
             var info = new FileInfo(f); if (!info.Exists) continue; // removed since the list was made, by a game that just started
             string key = f + info.Length; Session s;
             lock (seen) if (!seen.TryGetValue(key, out s))

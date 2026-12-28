@@ -34,7 +34,7 @@ class Row : INotifyPropertyChanged
     {
         this.s = s; this.ui = ui; Choices = new List<string> { Unset }; shown[Unset] = null;
         // The value this mode has for this card carries its name, so it is found again after trying others.
-        foreach (var c in s.Choices) Add(c, string.Equals(c, Def, StringComparison.OrdinalIgnoreCase) ? Nice(c) + " (default for " + App.Name(App.Mode) + ")" : Nice(c));
+        foreach (var c in s.Choices) Add(c, string.Equals(c, Def, StringComparison.OrdinalIgnoreCase) ? Nice(c) + " (default)" : Nice(c));
         if (Maker && (Launcher.AnrFits || Parts.AnrOn)) Add("anr", "ANR");
         string now = GameSettings.Get(s); if (now != null && !shown.Values.Contains(now, StringComparer.OrdinalIgnoreCase)) Add(now, Nice(now));
     }
@@ -130,7 +130,7 @@ class Launcher
         };
         foreach (var n in pages) { string p = n; F<RadioButton>("Nav" + n).Checked += delegate { Show(p); }; }
         toast.Tick += delegate { toast.Stop(); F<Border>("Toast").Visibility = Visibility.Collapsed; }; tick.Tick += delegate { if (++ticks % 5 == 0 || Running && !Game.Live.Loaded) Status(); }; tick.Start();
-        Wire(); ready = true; Cards(); F<ComboBox>("CardPick").SelectionChanged += delegate { Try(PickCard); }; Status(); Refresh(); Release.Tidy(); if (Release.From != null || !App.Quiet && Release.Wanted) Win.Loaded += delegate { LookForUpdate(false); };
+        Wire(); ready = true; Cards(); F<ComboBox>("CardPick").SelectionChanged += delegate { Try(PickCard); }; Status(); Refresh(); Release.Tidy(); if (Release.From != null || !App.Quiet && Release.Wanted) Win.Loaded += delegate { LookForUpdate(false); ModsAtStart(); };
         if (!App.Quiet && !direct) Win.Loaded += delegate { Win.Dispatcher.BeginInvoke(new Action(() => Try(() => { if (Hardware.Moved()) { FitCard(Hardware.Best(), App.Get("potato", "fitted_card", "") == ""); App.Put("potato", "fitted_card", Hardware.Best().Id); } if (Parts.Missing() != null) GetParts(false); })), DispatcherPriority.Background); };
     }
     public void Toast(string t) { F<TextBlock>("ToastText").Text = t; F<Border>("Toast").Visibility = Visibility.Visible; toast.Stop(); toast.Start(); }
@@ -230,6 +230,7 @@ class Launcher
 
         foreach (var g in Catalog.Groups) { var c = new RadioButton { Content = g, GroupName = "grp", Style = (Style)Application.Current.Resources["Side"], IsChecked = g == group }; string n = g; c.Click += delegate { group = n; F<TextBox>("Search").Text = ""; Settings(); }; F<StackPanel>("Chips").Children.Add(c); }
         F<TextBox>("Search").TextChanged += delegate { F<TextBlock>("SearchHint").Visibility = F<TextBox>("Search").Text == "" ? Visibility.Visible : Visibility.Collapsed; Settings(); };
+        F<Button>("AutoSet").Click += delegate { Try(Automatic); }; F<Button>("AutoUndo").Click += delegate { Try(BackAgain); };
         F<Button>("Reset").Click += delegate { if (Closed() && Ask("Go back to the settings Potato has for your graphics card? Your current settings are kept in a backup file.")) Try(() => { GameSettings.Restore(); Settings(); Toast("The settings for your card are back."); }); };
         F<Button>("Import").Click += delegate { if (!Closed()) return; var d = new Microsoft.Win32.OpenFileDialog { Title = "Choose a settings file", Filter = "Settings (*.ini)|*.ini", InitialDirectory = SetsFolder() }; if (d.ShowDialog(Win) == true) Try(() => Bring(d.FileName)); };
         F<Button>("Export").Click += delegate { var d = new Microsoft.Win32.SaveFileDialog { Title = "Save your settings as a file", Filter = "Settings (*.ini)|*.ini", FileName = "Potato settings " + App.Name(App.Mode) + ".ini", InitialDirectory = SetsFolder() }; if (d.ShowDialog(Win) == true) Try(() => { GameSettings.Export(d.FileName); Toast("Settings saved. You can share the file: it has no folders or names of this PC in it."); }); };
@@ -278,6 +279,23 @@ class Launcher
         Toast(n == 0 ? "That file has no settings Potato knows, so nothing was changed." : n + " settings loaded for " + App.Name(App.Mode) + ". Your old ones are kept as a backup.");
         if (left.Count > 0) Warn("Left out, because the game does not take the value in the file: " + string.Join(", ", left) + ".");
     }
+    // ---- automatic settings: the mode and everything in it for this card ----------
+    Dictionary<string, string> before; byte[] beforeFile;
+    static readonly string[] AutoKeys = { "potato/mode", "fast/stream_budget", "fast/LARP_DSTORAGE_WORKERS", "fast/LARP_PRESENT_QUEUE", "potato/fitted_card", "game/console", "game/keep_fps", "game/card_limit" };
+    void Automatic()
+    {
+        var c = Hardware.Best(); if (c == null) { Toast("No graphics card was found."); return; } if (!Closed() || prepare != null) return;
+        var was = AutoKeys.ToDictionary(k => k, k => App.Config.Get(k.Split('/')[0], k.Split('/')[1])); var bytes = File.Exists(GameSettings.FilePath) ? File.ReadAllBytes(GameSettings.FilePath) : null;
+        GameSettings.PutAway(App.Mode); Hardware.Automatic(c); before = was; beforeFile = bytes; Shown();
+        Toast(App.Name(App.Mode) + " is set, with everything for " + c.Name.Replace("NVIDIA ", "") + ".");
+    }
+    void BackAgain()
+    {
+        if (before == null || !Closed() || prepare != null) return;
+        foreach (var kv in before) App.Config.Set(kv.Key.Split('/')[0], kv.Key.Split('/')[1], kv.Value); App.Config.Save();
+        if (beforeFile != null) File.WriteAllBytes(GameSettings.FilePath, beforeFile); before = null; GameSettings.Load(); Shown(); Toast("Your settings from before are back.");
+    }
+    void Shown() { ready = false; F<RadioButton>("Use" + App.Mode).IsChecked = true; ready = true; foreach (var b in binds) b(); Status(); Refresh(); }
     void PickMode(string m)
     {
         if (!ready || Running || App.Mode == m) return;
@@ -455,13 +473,9 @@ class Launcher
     void Picture()
     {
         var times = GameSettings.Find("frame_generation"); var maker = GameSettings.Find("frame_generator"); var c = Hardware.Best(); string t = GameSettings.Get(times) ?? "off", m = Parts.AnrOn ? "anr" : GameSettings.Get(maker) ?? "", look = GameSettings.Look();
-        var blur = GameSettings.Find("distance_blur"); string far = GameSettings.Get(blur); if (!blur.Choices.Contains(far)) far = "off"; var haze = GameSettings.Find("distance_haze"); string mist = GameSettings.Get(haze); if (!haze.Choices.Contains(mist)) mist = "off"; bool anr = AnrFits || m == "anr";
-        Seg("SegLook", look, new[] { "faster", "card", "sharper" }, new[] { "Faster", "Balanced", "Sharper" }, v => { if (v == look || !Closed()) return; if (look == null && !Ask("This replaces your own picture settings. They are kept in a backup file, which Settings can load again.")) return; GameSettings.Restore(v == "card" ? null : v); Toast("The picture settings were changed."); });
+        bool anr = AnrFits || m == "anr";
         Seg("SegTimes", t, new[] { "off", "2x", "3x", "4x" }, new[] { "Off", "2x", "3x", "4x" }, v => { GameSettings.Set(times, v, Running); if ((v == "3x" || v == "4x") && m == "xess") Toast("XeSS is made for 2x on this kind of card. 3x and 4x can show black lines and ghosting" + (anr ? "; ANR suits them better." : ".") + (Running ? " Used after a restart." : "")); else if (Running) Toast("Used after a restart."); });
         Seg("SegMaker", m, new[] { "xess", "fsr", "dlss", "mvfg", "anr" }.Take(anr ? 5 : 4).ToArray(), new[] { "XeSS", "FSR", "DLSS", "MVFG", "ANR" }.Take(anr ? 5 : 4).ToArray(), v => Maker(maker, v));
-        // Blur and haze together: one choice for what is far away. Settings has them apart.
-        var pairs = new[] { "off off", "light off", "medium light", "strong medium" };
-        Seg("SegFar", far + " " + mist, pairs, new[] { "Off", "Light", "Medium", "Strong" }, v => { var two = v.Split(' '); GameSettings.Set(blur, two[0], Running); GameSettings.Set(haze, two[1], Running); if (Running) Toast("Used after a restart. In the game, F10 changes it at once."); });
         var window = GameSettings.Find("display_mode"); var size = GameSettings.Find("resolution"); var up = GameSettings.Find("upscaler"); var mode = GameSettings.Find("upscaler_mode");
         Action<Setting, string> put = (s, v) => { GameSettings.Set(s, v, Running); if (Running) Toast("Used after a restart."); };
         Seg("SegWindow", GameSettings.Get(window) ?? "borderless", new[] { "borderless", "windowed" }, new[] { "Full screen", "Window" }, v => put(window, v));
@@ -470,6 +484,11 @@ class Launcher
         string upscaler = GameSettings.Get(up) ?? ""; bool rtx = c == null || c.Rtx; int skip = rtx || upscaler == "dlss" ? 0 : 1;
         Seg("SegUp", upscaler, new[] { "dlss", "fsr", "xess", "off" }.Skip(skip).ToArray(), new[] { "DLSS", "FSR", "XeSS", "Off" }.Skip(skip).ToArray(), v => { if (m == "anr" && v != "dlss") { Toast("ANR works only with DLSS. Pick another one at \"Made by\" first."); return; } put(up, v); });
         Seg("SegUpMode", GameSettings.Get(mode) ?? "", new[] { "performance", "balanced", "quality", "ultra quality", "native" }, new[] { "Performance", "Balanced", "Quality", "Ultra Quality", "Native" }, v => put(mode, v));
+        var cap = GameSettings.Find("frame_rate"); string most = GameSettings.Get(cap) ?? "default"; if (most == "default") most = "30"; var caps = new List<string> { "30", "40", "60" }; if (Native.ScreenRate() > 100) caps.Add("120"); if (!caps.Contains(most)) caps.Add(most);
+        Seg("SegCap", most, caps.ToArray(), caps.Select(x => x == "uncapped" ? "None" : x + " fps").ToArray(), v => put(cap, v));
+        Seg("SegConsole", App.Console, new[] { "series-s", "series-x" }, new[] { "Series S", "Series X" }, v => { if (v == App.Console || !Closed()) return; if (v == "series-x" && c != null && c.Gb < 7.2 && !Ask("Series X uses far more video memory than Series S. With " + Math.Round(c.Gb) + " GB expect slow or missing textures and low frame rates.\n\nUse it anyway?")) return; App.Put("game", "console", v); Status(); Toast("The next start prepares the shaders for this console mode."); });
+        bool best = c != null && Hardware.Mode(c) == App.Mode && look == "card" && App.Console == Hardware.Console(c); F<TextBlock>("AutoState").Text = c == null ? "No graphics card found." : best ? "In use: everything is set for your card." : "Picks the mode for your card and sets everything in it, the frame cap too.";
+        F<Button>("AutoSet").IsEnabled = c != null && !best && !Running; F<Button>("AutoUndo").Visibility = before != null && !Running ? Visibility.Visible : Visibility.Collapsed;
         F<TextBlock>("PictureNote").Text = (look == null ? "These are your own settings. " : "") + (t == "off" ? "Only the pictures the game draws are shown." : m == "anr" ? "ANR makes the extra pictures with a small neural network, up to 6x. It is made by other people: if the picture flickers or the game stops, pick another one." : m == "mvfg" ? "MVFG runs on every card and makes 2x to 6x." : t != "2x" && (m == "fsr" || m == "xess" && !(c != null && c.Intel) || m == "dlss" && !(c != null && Regex.IsMatch(c.Name, @"RTX [45]\d\d\d"))) ? (m == "xess" ? "XeSS" : m == "fsr" ? "FSR" : "DLSS") + " makes no more than 2x on your card, so MVFG makes the " + t + "." : m == "xess" ? "XeSS moves smoothest. It costs a few frames more than FSR." : m == "fsr" ? "FSR is the lightest and runs on every card." : m == "dlss" ? (c != null && Regex.IsMatch(c.Name, @"RTX [45]\d\d\d") ? "DLSS runs on your card." : "DLSS frame generation needs an RTX 40 or newer card. On yours, FSR takes its place.") : "");
     }
     async void Refresh()
@@ -516,17 +535,32 @@ class Launcher
     void ModsSwitch(bool on) { string p = ModsDir; Directory.CreateDirectory(p); App.Config.Set("potato", "mods_last", p); App.Put("potato", "mods_folder", on ? p : ""); if (F<DockPanel>("PageMods").IsVisible) Mods(); }
     List<Plugin> plugins; string pluginsOf; bool modsBusy;
     /// Asks the pages of the mods, each once; `again` asks all of them anew.
+    /// Asks the pages of the mods once when Potato opens, so a new version is seen without opening the tab. Nothing is changed by itself.
+    void ModsAtStart() { Try(() => { if (Plugin.From == null && !Release.Wanted || plugins != null) return; string dir = ModsDir; plugins = Plugin.List(dir); pluginsOf = dir; if (plugins.Any(p => p.Page != null)) LookForMods(false); }); }
+    void ModsBadge() { int n = plugins == null ? 0 : plugins.Count(p => p.Newer && p.Version != null); F<RadioButton>("NavMods").Content = n == 0 ? "Mods and add-ons" : "Mods and add-ons (" + n + " new)"; }
     void LookForMods(bool again)
     {
         if (modsBusy || plugins == null) return; var ask = plugins.Where(p => again || !p.Looked).ToList(); modsBusy = true; if (again) Mods();
-        Task.Run(() => { foreach (var p in ask) p.Look(); }).ContinueWith(r => { modsBusy = false; if (F<DockPanel>("PageMods").IsVisible) Mods(); if (again) Toast(plugins.Any(p => p.Newer && p.Version != null) ? "Newer versions are out." : ask.Any(p => p.Wrong != null) ? "Some pages could not be read." : "Your mods are up to date."); }, TaskScheduler.FromCurrentSynchronizationContext());
+        Task.Run(() => { foreach (var p in ask) p.Look(); }).ContinueWith(r => { modsBusy = false; ModsBadge(); if (F<DockPanel>("PageMods").IsVisible) Mods(); if (again) Toast(plugins.Any(p => p.Newer && p.Version != null) ? "Newer versions are out." : ask.Any(p => p.Wrong != null) ? "Some pages could not be read." : "Your mods are up to date."); }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+    /// Kerosene and the ViceHook that comes in its archive, for a mods folder without them.
+    void GetKerosene()
+    {
+        if (!Closed() || modsBusy) return; string dir = ModsDir; Directory.CreateDirectory(dir); var p = new Plugin { Dir = dir, Name = "Kerosene.asi", On = true }; modsBusy = true; Mods();
+        Task.Run(() => p.Look()).ContinueWith(r =>
+        {
+            modsBusy = false; Mods(); if (!p.CanGet) { Toast(p.Wrong ?? "Its page has no file that Potato can use."); return; }
+            if (!Ask("Get Kerosene " + p.Newest + " with ViceHook (" + Files.Nice(p.Size) + ", github.com/" + p.Page + ")?\n\nIt is made by other people, not by Potato. Mods run code on your PC and can cause crashes. This also turns on Use mods.")) return;
+            modsBusy = true; Mods(); string bad = null;
+            Task.Run(() => { try { p.Get(x => { }); } catch (Exception e) { App.Log("ERROR plugin " + p.Name + ": " + e); bad = e.Message; } }).ContinueWith(q => { modsBusy = false; plugins = null; if (bad == null) ModsSwitch(true); Mods(); ModsBadge(); Toast(bad != null ? "Not installed. " + bad : "Kerosene is ready. F4 opens its menu in the game."); }, TaskScheduler.FromCurrentSynchronizationContext());
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
     void GetMods(List<Plugin> which)
     {
         if (!Closed() || modsBusy || which.Count == 0) return;
         if (!Ask("Update " + string.Join(", ", which.Select(p => p.Name + " to " + p.Newest + " (" + Files.Nice(p.Size) + ", github.com/" + p.Page + ")")) + "?\n\nMods are made by other people, not by Potato. The versions you have now are kept, and Undo update brings them back.")) return;
         modsBusy = true; Mods(); var bad = new List<string>();
-        Task.Run(() => { foreach (var p in which) try { p.Get(x => { }); } catch (Exception e) { App.Log("ERROR plugin " + p.Name + ": " + e); bad.Add(p.Name + ": " + e.Message); } }).ContinueWith(r => { modsBusy = false; Mods(); Toast(bad.Count > 0 ? "Not updated, nothing was changed. " + bad[0] : which.Count == 1 ? which[0].Name + " is updated." : which.Count + " mods are updated."); }, TaskScheduler.FromCurrentSynchronizationContext());
+        Task.Run(() => { foreach (var p in which) try { p.Get(x => { }); } catch (Exception e) { App.Log("ERROR plugin " + p.Name + ": " + e); bad.Add(p.Name + ": " + e.Message); } }).ContinueWith(r => { modsBusy = false; ModsBadge(); Mods(); Toast(bad.Count > 0 ? "Not updated, nothing was changed. " + bad[0] : which.Count == 1 ? which[0].Name + " is updated." : which.Count + " mods are updated."); }, TaskScheduler.FromCurrentSynchronizationContext());
     }
     void Mods()
     {
@@ -534,6 +568,11 @@ class Launcher
         if (plugins == null || pluginsOf != dir || !plugins.Select(p => p.At).OrderBy(x => x).SequenceEqual(Plugin.List(dir).Select(p => p.At).OrderBy(x => x))) { plugins = Plugin.List(dir); pluginsOf = dir; }
         F<TextBlock>("ModsNote").Text = plugins.Count == 0 ? "No mods in this folder. Put .asi or .dll files there." : "Updates come from each mod's own page on GitHub. What an update replaces is kept in the folder mods-backup.";
         var check = F<Button>("ModsCheck"); check.Visibility = plugins.Count == 0 ? Visibility.Collapsed : Visibility.Visible; check.IsEnabled = !modsBusy; var due = plugins.Where(p => p.Newer && p.CanGet && p.Version != null).ToList(); check.Content = modsBusy ? "Working" : due.Count > 1 ? "Update all " + due.Count : "Check for updates";
+        if (!plugins.Any(p => p.Name.Equals("Kerosene.asi", StringComparison.OrdinalIgnoreCase)))
+        {
+            var row = new DockPanel(); var get = Btn(modsBusy ? "Working" : "Get it", GetKerosene, !modsBusy); System.Windows.Automation.AutomationProperties.SetAutomationId(get, "GetKerosene"); get.VerticalAlignment = VerticalAlignment.Center; get.Margin = new Thickness(16, 0, 0, 0); DockPanel.SetDock(get, Dock.Right); row.Children.Add(get);
+            var words = new StackPanel(); words.Children.Add(T("Kerosene with ViceHook", "H2")); words.Children.Add(T("A trainer and the script hook that other mods run on. Made by ACDevkit and 0x000NULL (MIT licence). Comes straight from its page on GitHub, always the newest version.", "Note")); row.Children.Add(words); list.Children.Add(Card(row));
+        }
         foreach (var x in plugins)
         {
             var p = x; var c = new CheckBox { Content = p.Name, IsChecked = p.On };
@@ -571,7 +610,7 @@ class Launcher
         var host = F<StackPanel>("ShaderCards"); host.Children.Clear(); bool free = prepare == null && !Running; var p = new StackPanel(); var card = new Border { Style = (Style)Application.Current.Resources["Card"], Margin = new Thickness(0, 0, 10, 12), Child = p };
         if (prepare != null)
         {
-            p.Children.Add(T((prepare.All ? "Compiling everything for " : "Preparing ") + (prepare.Mode == "performance" ? "Performance" : "the modes with ray tracing"), "H2")); int at = Array.IndexOf(prepare.Queue, prepare.Mode) + 1;
+            p.Children.Add(T((prepare.All ? "Compiling everything for " : "Preparing ") + (prepare.Mode == "fastest" ? "Ultra Performance" : "the modes with ray tracing"), "H2")); int at = Array.IndexOf(prepare.Queue, prepare.Mode) + 1;
             var n = T(prepare.Text + (prepare.Left == "" ? "" : ", " + prepare.Left) + (prepare.Queue.Length > 1 ? ". Part " + Math.Max(1, at) + " of " + prepare.Queue.Length + "." : "."), "Note"); n.Margin = new Thickness(0, 3, 0, 12); p.Children.Add(n);
             var bar = new Grid { Height = 8, Margin = new Thickness(0, 0, 0, 14) }; bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.002, prepare.Part), GridUnitType.Star) }); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0, 1 - prepare.Part), GridUnitType.Star) });
             var back = new Border { Background = B("Line"), CornerRadius = new CornerRadius(4) }; Grid.SetColumnSpan(back, 2); bar.Children.Add(back); bar.Children.Add(new Border { Background = B("Glow"), CornerRadius = new CornerRadius(4) }); p.Children.Add(bar);
@@ -588,7 +627,7 @@ class Launcher
         foreach (var m in App.Stores)
         {
             bool done = Shaders.Ready(m), full = Shaders.Ready(m, true), mine = m == App.Store(App.Mode);
-            host.Children.Add(Line(m == "performance" ? "Performance" : "Performance Quality, Quality and Ultra Quality", (full ? "Everything is compiled." : done ? "Prepared." : "Not prepared yet.") + (mine ? "" : " Choose that mode first to prepare it."), full || done ? "Sprout" : "Skin", null, null));
+            host.Children.Add(Line(m == "fastest" ? "Without ray tracing (Ultra Performance)" : "With ray tracing (all other modes)", (full ? "Everything is compiled." : done ? "Prepared." : "Not prepared yet.") + (mine ? "" : " Choose that mode first to prepare it."), full || done ? "Sprout" : "Skin", null, null));
         }
         var all_ = Line("Space on the drive", "Counting", null, c); host.Children.Add(all_);
         Task.Run(() => Shaders.Size(App.Mode)).ContinueWith(r => { var t = ((DockPanel)all_.Child).Children.OfType<StackPanel>().Last().Children.OfType<TextBlock>().Last(); t.Text = Files.Nice(r.Result) + " for all modes together. The list of what the game used has " + Shaders.Known(App.Mode).ToString("N0", CultureInfo.InvariantCulture) + " entries."; }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -606,13 +645,51 @@ class Launcher
         x.Start(modes, all); Status(); if (F<ScrollViewer>("PageShaders").IsVisible) ShadersPage();
     }
 
+    // ---- one button for all that Potato can put right ------------------------------
+    class Fix { public string Name; public Action Do; public string Admin; }
+    /// What is not as it should be on this PC and can be put right from here, in the order it is done.
+    List<Fix> Fixes()
+    {
+        var l = new List<Fix>(); var c = Hardware.Best(); if (c == null) return l;
+        if (Hardware.Mode(c) != App.Mode || GameSettings.Look() != "card" || App.Console != Hardware.Console(c)) l.Add(new Fix { Name = "Set the mode and all settings for " + Plain(c) + " (your own settings are kept, Undo on the Play page brings them back)", Do = Automatic });
+        string exe = App.EngineExe(App.Mode); bool fast; using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences")) fast = k != null && (k.GetValue(exe) as string ?? "").Contains("GpuPreference=2");
+        if (!fast && Hardware.Found.Count > 1) l.Add(new Fix { Name = "Let Windows always run the game on the fast graphics card", Do = () => { using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences")) k.SetValue(exe, "GpuPreference=2;"); } });
+        const string key = @"HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers"; bool plan; using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\GraphicsDrivers")) plan = k == null || k.GetValue("HwSchMode") == null || Convert.ToInt32(k.GetValue("HwSchMode")) == 2;
+        if (!plan) l.Add(new Fix { Name = "Turn on hardware-accelerated GPU scheduling", Admin = "reg add " + key + " /v HwSchMode /t REG_DWORD /d 2 /f" });
+        if (c.Gb < 7.2 && Hardware.DriverTime() < 8) l.Add(new Fix { Name = "Give the graphics driver 10 seconds before Windows resets it, against crashes in heavy scenes", Admin = "reg add " + key + " /v TdrDelay /t REG_DWORD /d 10 /f" });
+        if (Parts.Missing() != null && parts == null) l.Add(new Fix { Name = "Get the missing upscaling files", Do = () => GetParts(false) });
+        else if (File.Exists(App.GameExe) && !Shaders.Ready(App.Mode) && !Shaders.Fresh(App.Mode)) l.Add(new Fix { Name = "Prepare the shaders", Do = () => Prepare(App.Stores, false) });
+        return l;
+    }
+    void FixCard(StackPanel host)
+    {
+        var l = Fixes(); var s = new StackPanel(); s.Children.Add(T(l.Count == 0 ? "Everything is set" : l.Count == 1 ? "1 thing can be better" : l.Count + " things can be better", "H2"));
+        var n = T(l.Count == 0 ? "Potato found nothing it could put right. A yellow dot below is something only you or Windows can change." : string.Join("\n", l.Select(f => "\u2022  " + f.Name)), "Note"); n.Margin = new Thickness(0, 5, 0, l.Count == 0 ? 0 : 13); s.Children.Add(n);
+        if (l.Count > 0) { var b = new Button { Name = "FixAll", Content = "Fix everything", Style = (Style)Application.Current.Resources["Primary"], HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = !Running && prepare == null && parts == null }; System.Windows.Automation.AutomationProperties.SetAutomationId(b, "FixAll"); b.Click += delegate { Try(FixAll); }; s.Children.Add(b); }
+        var card = Card(s); card.Padding = new Thickness(20, 16, 20, 17); host.Children.Add(card);
+    }
+    void FixAll()
+    {
+        if (!Closed() || prepare != null || parts != null) return; var l = Fixes(); if (l.Count == 0) return; var admin = l.Where(f => f.Admin != null).ToList();
+        if (!Ask("Potato does this now:\n\n" + string.Join("\n", l.Select(f => "- " + f.Name)) + (admin.Count == 0 ? "" : "\n\nWindows asks for administrator approval once. " + (admin.Count == 1 ? "That change counts" : "Those " + admin.Count + " changes count") + " after Windows has been restarted.") + "\n\nGo on?")) return;
+        bool restart = false; string wrong = null; var last = l.Where(f => f.Do != null).Reverse().FirstOrDefault(f => f.Name.StartsWith("Get ") || f.Name.StartsWith("Prepare "));
+        foreach (var f in l.Where(f => f.Do != null && f != last)) try { f.Do(); } catch (Exception e) { App.Log("ERROR fix: " + e); wrong = e.Message; }
+        if (admin.Count > 0) try
+        {
+            using (var p = Process.Start(new ProcessStartInfo("cmd.exe", "/c " + string.Join(" && ", admin.Select(f => f.Admin))) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden })) if (p != null) p.WaitForExit(20000);
+            bool time = admin.Any(f => f.Admin.Contains("TdrDelay")); restart = !time || Hardware.DriverTime() == 10; if (time && restart) App.Put("potato", "driver_time", "1"); if (!restart) wrong = "Windows did not take the change.";
+        }
+        catch (System.ComponentModel.Win32Exception) { wrong = "Without the approval the Windows settings stay as they are."; }
+        SystemPage(); Toast(wrong ?? (restart ? "Done. Restart Windows once, so everything counts." : "Done.")); if (last != null) last.Do();
+    }
+
     void SystemPage()
     {
         var host = F<StackPanel>("Checks"); host.Children.Clear(); double ram, page; Native.Memory(out ram, out page); var c = Native.ReadCard(); var inv = CultureInfo.InvariantCulture;
         Action<string, string, bool, string, Action> add = (t, d, ok, b, f) => host.Children.Add(Line(t, d, ok ? "Sprout" : "Skin", b, f));
-        var gpu = Hardware.Best(); Head(host, "Graphics card");
+        var gpu = Hardware.Best(); FixCard(host); Head(host, "Graphics card");
         if (gpu == null) add("Graphics card", "Windows did not show a graphics card. Update its driver.", false, null, null);
-        else { add(gpu.Name, Hardware.About(gpu), gpu.Gb >= 5.2 && gpu.RayTracing && gpu.MeshShaders, null, null); add("Settings for this card", "Sets the picture, the mode and the memory limits to what suits a card with " + Hardware.Size(gpu) + " and this processor. Your current settings are backed up first.", true, "Fit to this PC", () => FitCard(gpu)); }
+        else { add(gpu.Name, Hardware.About(gpu), gpu.Gb >= 5.2 && gpu.RayTracing && gpu.MeshShaders, null, null); }
         if (c != null) { bool risky = c.Driver != null && c.Driver.StartsWith("621."); add("NVIDIA driver " + c.Driver, risky ? "Players report 616.92 and 617.42 as the most stable. Versions that start with 621 often crash or have frame generation problems." : "No known problem.", !risky, null, null); }
         if (gpu != null && gpu.Amd)
         {
@@ -686,7 +763,6 @@ class Launcher
     {
         var p = F<StackPanel>("SetupList"); p.Children.Clear(); Head(p, "Game");
         p.Children.Add(Line("Game folder", App.Shown(App.GameDir), File.Exists(App.GameExe) ? "Sprout" : "Beet", "Change", () => { var d = Folder("Choose the folder with game_scarlett_master.exe", App.GameDir); if (d == null) return; if (!File.Exists(Path.Combine(d, "game_scarlett_master.exe"))) { Toast("game_scarlett_master.exe is not in that folder."); return; } App.Put("potato", "game_folder", d); Setup(); Status(); }));
-        Pick(p, "Console mode", "Series S is made for less memory. Series X needs far more than 4 GB.", "game", "console", new[] { "series-s", "series-x" }, new[] { "Series S", "Series X" }, "series-s");
         Head(p, "Memory"); Pick(p, "Memory for streaming", "3072 is the lowest that kept autosave, the phone and the map working on a 4 GB card. When the game runs out it gets more for a while by itself.", "fast", "stream_budget", new[] { "3072", "3584", "4096", "auto" }, new[] { "3072 MB", "3584 MB", "4096 MB", "Automatic" });
         Pick(p, "Video memory limit", "The most video memory the game may use. Automatic takes what Windows allows, which is best for most cards. Lower it when you record or stream at the same time.", "game", "card_limit", new[] { "auto", "2816", "3072", "4096", "5120", "6144", "7168", "8192", "10240", "12288" }, new[] { "Automatic", "2816 MB", "3072 MB", "4096 MB", "5120 MB", "6144 MB", "7168 MB", "8192 MB", "10240 MB", "12288 MB" });
         Head(p, "While playing"); Pick(p, "Save backups to keep", "One is made every time the game starts.", "potato", "save_backups", new[] { "3", "5", "10", "20" }, new[] { "3", "5", "10", "20" }, "5");
@@ -694,7 +770,7 @@ class Launcher
         Pick(p, "60 Hz while playing", "Sets the main screen to 60 Hz during the game, which evens out low frame rates on a fast screen. Potato puts it back afterwards.", "game", "screen_60hz", new[] { "0", "1" }, new[] { "Off", "On" }, "0");
         Head(p, "Potato"); Pick(p, "Look for updates", "When Potato opens it looks on its page on GitHub for a newer version and tells you. It sends nothing about you, and installs nothing by itself. You can also check yourself, or roll back to an earlier version, at the bottom left.", "potato", "check_updates", new[] { "1", "0" }, new[] { "On", "Off" }, "1");
         p.Children.Add(Line("Desktop shortcuts", "Makes two: the launcher, and one that goes straight into the game.", null, "Create", () => Try(() => { Shortcut("Potato", "", "Potato launcher"); Shortcut("Play (Potato)", "--play", "Straight into the game"); Toast("Two shortcuts are on your desktop."); })));
-        p.Children.Add(Line("About", "Potato " + App.Version + ", made by Alyong for cards with 4 GB and tested on an RTX 3050 laptop. Other cards get settings that should suit them. The engine is open source under the GPL-3.0 licence. Its authors and terms are in the licences folder, which has to stay with Potato if you share it.", null, "Open licences", () => Open(Path.Combine(App.Root, "licences"))));
+        p.Children.Add(Line("About", "Potato " + App.Version + ", made by Alyong for cards with 4 GB and tested on an RTX 3050 laptop. Other cards get settings that should suit them. The engine is open source under the GPL-3.0 licence. Its authors and terms are in the licences folder, which has to stay with Potato if you share it. The width of the first-person view is from Native First Person by 0xAuro. The Mods tab can get Kerosene by ACDevkit and ViceHook by 0x000NULL, both under the MIT licence.", null, "Open licences", () => Open(Path.Combine(App.Root, "licences"))));
     }
     void Head(StackPanel p, string text) { var t = T(text, "H2"); t.FontSize = 17; t.Margin = new Thickness(4, p.Children.Count == 0 ? 0 : 14, 0, 8); p.Children.Add(t); }
     static void Shortcut(string name, string args, string about) { dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); dynamic l = sh.CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), name + ".lnk")); l.TargetPath = Path.Combine(App.Root, "Potato.exe"); l.Arguments = args; l.WorkingDirectory = App.Root; l.Description = about; l.Save(); }

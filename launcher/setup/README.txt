@@ -1,4 +1,4 @@
-POTATO 5.0.8 - Xbox Series compatibility launcher and engine, tuned for graphics cards with 4 GB
+POTATO 5.0.9 - Xbox Series compatibility launcher and engine, tuned for graphics cards with 4 GB
 Made by Alyong
 
 START
@@ -6,17 +6,20 @@ START
   To go straight into the game, make a shortcut to:  Potato.exe --play
 
 MODES
-  Performance           No ray tracing, most fps. GTX series, any VRAM; RX 400 to 5000 series, any VRAM
-  Performance Quality   Ray tracing, stable fps. RTX 20 to 50 series, 4 to 6 GB; RX 6000 to 9000 series, 8 to 12 GB; Arc series, 6 to 16 GB
-  Quality               Ray tracing, better picture. RTX 20 to 50 series, 8 to 10 GB; RX 6000 to 7000 series, 16 GB
-  Ultra Quality         Ray tracing, best picture. RTX 30 to 50 series, 12 to 32 GB; RX 7900 to 9070 series, 16 to 24 GB
-  Potato marks the mode for your card. A slower card may start one mode lower.
+  Ultra Performance   No ray tracing, most fps. GTX series, any VRAM; RX 400 to 5000 series, any VRAM
+  Performance         More fps, keeps ray tracing. RTX 2050, or any RTX for more speed; RX 6400 to 6600 series
+  Balanced            Good picture and steady fps, ray tracing. RTX 20 to 50 series, 4 to 6 GB; RX 6700 to 9060 series, 8 to 12 GB; Arc series, 6 to 16 GB
+  Quality             Better picture, ray tracing. RTX 20 to 50 series, 8 to 10 GB; RX 6000 to 7000 series, 16 GB
+  Ultra Quality       Best picture, ray tracing. RTX 30 to 50 series, 12 to 32 GB; RX 7900 to 9070 series, 16 to 24 GB
+  "Set everything for me" on the Play page picks the mode for your card and sets everything in it. Undo brings your own settings back.
+  Every mode starts from the game's own settings and changes only what the card needs.
   All modes use one engine and the same saves. Each mode remembers its own graphics settings.
 
 YOUR GRAPHICS CARD
   Tested on one PC only: an RTX 3050 laptop with 4 GB. The settings for other cards should suit them,
   but nobody has tested those yet. Potato picks the mode for your card at the first start.
-  System check page: "Fit to this PC" does it again, for example after you change the card.
+  System check page: "Fix everything" does it again, for example after you change the card.
+  It shows a list first and asks before it changes anything in Windows.
   The game needs mesh shaders, which GTX 10 and older and RX 5000 and
   older cards do not have, so those will most likely not run it.
 
@@ -28,6 +31,14 @@ IN THE GAME
   F9        Performance panel: off, small, full
   F10       Potato menu: Resume, Restart game, Quit game, and the graphics settings
   Share+Options   The same menu on a controller
+
+FIRST PERSON
+  F7 or V switches it. How wide you see on foot and driving: Settings > Effects > First person, or F10.
+  The width is based on Native First Person by 0xAuro (GPL-3.0).
+
+MOD UPDATES
+  Potato asks the GitHub pages of your mods when it opens and shows how many are new on the Mods tab.
+  Nothing is updated by itself.
 
 KEEPING THE FRAME RATE UP
   When a scene is too heavy, Potato thins far and small things, grass and passers-by, and shows people and

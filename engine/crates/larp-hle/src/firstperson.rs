@@ -41,6 +41,21 @@ pub fn since_left_ms() -> Option<u64> {
     (at != 0 && !on()).then(|| clock().saturating_sub(at))
 }
 
+/// The prompt in the title's camera menu was pressed (`crate::fpmenu`), not yet taken.
+static ASKED: AtomicBool = AtomicBool::new(false);
+/// The title answers that press as well and changes the mode itself.
+static BY_PROMPT: AtomicBool = AtomicBool::new(false);
+
+pub fn ask_switch() {
+    BY_PROMPT.store(!on(), Ordering::Release);
+    ASKED.store(true, Ordering::Release);
+}
+
+/// Once for each press: the input poll takes it for F7.
+pub fn take_switch() -> bool {
+    ASKED.swap(false, Ordering::AcqRel)
+}
+
 pub fn on() -> bool {
     ON.load(Ordering::Acquire)
 }
@@ -62,6 +77,10 @@ pub unsafe fn selecting(mode: *mut u32) {
             }
             // SAFETY: as above.
             unsafe { mode.write_unaligned(FIRST_PERSON) };
+            BY_PROMPT.store(false, Ordering::Relaxed);
+        } else if BY_PROMPT.swap(false, Ordering::AcqRel) && !HELD.swap(true, Ordering::Relaxed) {
+            // The title was there first, so what to go back to is the third person it left.
+            SAVED.store(0, Ordering::Relaxed);
         }
     } else if HELD.swap(false, Ordering::Relaxed) {
         // SAFETY: as above.

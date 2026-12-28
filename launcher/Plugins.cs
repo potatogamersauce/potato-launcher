@@ -12,7 +12,7 @@ using System.Text.RegularExpressions;
 class Plugin
 {
     public static string From; // only for trying this out: a folder with the lists of releases
-    static readonly Dictionary<string, string> known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "Kerosene.asi", "ACDevkit/Kerosene" }, { "ViceHook.dll", "0x000NULL/vicehook" } };
+    static readonly Dictionary<string, string> known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "Kerosene.asi", "ACDevkit/Kerosene" }, { "ViceHook.dll", "0x000NULL/vicehook" }, { "NativeFirstPerson.asi", "0xAuro/NativeFirstPerson" }, { "vise_core.dll", "letilav0/VISE" } };
     public string Dir, Name; public bool On; // Name without ".off"
     public string Newest, Wrong; string asset, sha; public long Size; public bool Looked;
     public string At { get { return Path.Combine(Dir, On ? Name : Name + ".off"); } }
@@ -27,7 +27,22 @@ class Plugin
     public bool WithKerosene { get { return Name.Equals("ViceHook.dll", StringComparison.OrdinalIgnoreCase) && Own == null && List(Dir).Any(p => p.Name.Equals("Kerosene.asi", StringComparison.OrdinalIgnoreCase)); } }
     string Own { get { string p = App.Config.Get("plugins", Name + ".page"); return string.IsNullOrEmpty(p) ? null : p; } }
     /// "owner/name", or null when nobody said where the mod is from.
-    public string Page { get { string p; return Own ?? (known.TryGetValue(Name, out p) ? p : null); } }
+    public string Page { get { string p; return Own ?? (known.TryGetValue(Name, out p) ? p : Named()); } }
+    static readonly Dictionary<string, string> named = new Dictionary<string, string>();
+    /// The page a mod's own file names, if one there is called like the mod. The player can change it.
+    string Named()
+    {
+        try
+        {
+            var f = new FileInfo(At); if (!f.Exists || f.Length > 64L << 20) return null; string key = f.FullName + "|" + f.Length + "|" + f.LastWriteTimeUtc.Ticks, got;
+            lock (named) if (named.TryGetValue(key, out got)) return got;
+            Func<string, string> plain = s => Regex.Replace(s.ToLowerInvariant(), "[^a-z0-9]", ""); string me = plain(Base);
+            var pages = Regex.Matches(System.Text.Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(At)), @"github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})").Cast<Match>().Select(m => m.Groups[1].Value + "/" + Regex.Replace(m.Groups[2].Value, @"(\.git)?\.*$", "")).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(x => { string r = plain(x.Substring(x.IndexOf('/') + 1)); return r.Length > 3 && me.Length > 3 && (r.StartsWith(me) || me.StartsWith(r)); }).ToList();
+            got = pages.Count == 1 ? pages[0] : null; lock (named) named[key] = got; return got;
+        }
+        catch (Exception) { return null; }
+    }
     /// Takes an address or "owner/name"; empty goes back to what is known. False: that is no page on GitHub.
     public bool SetPage(string typed)
     {
@@ -112,6 +127,7 @@ class Plugin
             foreach (var x in put.Where(x => File.Exists(x.Old))) Copy(x.Old, Path.Combine(keep, x.Old.Substring(Dir.Length).TrimStart('\\')));
             try { foreach (var x in put) Copy(x.New, x.Old); }
             catch { Restore(keep); throw; }
+            if (!Directory.EnumerateFileSystemEntries(keep).Any()) Directory.Delete(keep); // a first install: nothing to go back to
             App.Put("plugins", Name + ".have", Newest + "|" + new FileInfo(At).Length); App.Log("plugin " + Name + " " + Newest + ": " + put.Count + " files");
         }
         finally { try { Directory.Delete(dir, true); } catch (Exception) { } }

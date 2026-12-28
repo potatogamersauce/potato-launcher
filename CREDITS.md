@@ -17,6 +17,9 @@ AMER is built on top of the work of upstream developers and community contributo
 ## Community Projects
 
 - **[skuza-oss/vodka](https://github.com/skuza-oss/vodka)** (GNU GPL v3.0) — Runtime optimizations, shader fixes, and launcher UX inspiration.
+- **[ACDevkit/Kerosene](https://github.com/ACDevkit/Kerosene)** (MIT), Copyright (c) 2026 **ACDevkit and the Kerosene contributors** — trainer. Not part of Potato: the launcher gets it from its own page when the player asks.
+- **[0x000NULL/vicehook](https://github.com/0x000NULL/vicehook)** (MIT) by **0x000NULL** and contributors — the script hook Kerosene and other mods run on. Not part of Potato: it comes in Kerosene's package.
+- **[0xAuro/NativeFirstPerson](https://github.com/0xAuro/NativeFirstPerson)** (GNU GPL v3.0 or later), Copyright (C) 2026 **0xAuro** — the width of the first-person view on foot and in vehicles, from version 0.7.0, changed for Potato on 2026-12-29.
 - **[ClemEsBot1/vodka-continued](https://codefloe.com/ClemEsBot1/vodka-continued)** (GNU GPL v3.0) — Wheelchair controls, minigame detection and the drawn mouse and key prompts (drawings by `xafters`, `Lucas_M54` and `PengVIn`, drill marks by `Strykus`).
 - **[flirsys/larp-fox](https://github.com/flirsys/larp-fox)** (GNU GPL v3.0) — Shader optimizations.
 - **[CheatoOfficial/pascalvodka](https://github.com/CheatoOfficial/pascalvodka)**, **[cicicitroen/pascal-gtx10](https://github.com/cicicitroen/pascal-gtx10)**, **[DanShag/deVIant](https://github.com/DanShag/deVIant)**, **[paulotoddy234-coder/larp-pascal-gtx1050ti](https://github.com/paulotoddy234-coder/larp-pascal-gtx1050ti)**, and **[cgz12345/larp-nomesh-patch](https://github.com/cgz12345/larp-nomesh-patch)** (GNU GPL v3.0) — No-RT and legacy GTX GPU compatibility work (including contributors `beloooo` and `avatarmanz`).
