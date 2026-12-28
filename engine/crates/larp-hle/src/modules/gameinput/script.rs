@@ -75,6 +75,10 @@ enum What {
     Mouse(f32, f32, bool),
     /// The captured mouse moves by this many counts.
     Look(i32, i32),
+    /// An option of the settings menu gets a value, as if chosen there.
+    Set(&'static str, &'static str),
+    /// The title's own value of every option is said.
+    Own,
 }
 
 const KEYS: [(&str, u8); 22] = [
@@ -127,6 +131,8 @@ impl fmt::Display for What {
             What::Trigger(s, v) => write!(f, "trigger {} {v}", side_name(s)),
             What::Key(k, held) => write!(f, "key {k:#x} {} ms", held.as_millis()),
             What::Look(x, y) => write!(f, "look {x} {y}"),
+            What::Set(key, to) => write!(f, "set {key} {to}"),
+            What::Own => write!(f, "own"),
             What::Mouse(x, y, press) => write!(f, "{} {x} {y}", if press { "click" } else { "mouse" }),
         }
     }
@@ -195,6 +201,11 @@ fn what(words: &[&str]) -> Result<What, String> {
         ["key", k, ms] => What::Key(key(k)?, Duration::from_millis(ms.parse().map_err(|_| format!("`{ms}` is no hold in milliseconds"))?)),
         ["mouse", x, y] => What::Mouse(level(x, 0.0)?, level(y, 0.0)?, false),
         ["look", x, y] => What::Look(counts(x)?, counts(y)?),
+        ["own"] => What::Own,
+        ["set", key, to @ ..] if !to.is_empty() => {
+            // A test's few lines: kept for the run.
+            What::Set(Box::leak((*key).to_owned().into_boxed_str()), Box::leak(to.join(" ").into_boxed_str()))
+        }
         ["click", x, y] => What::Mouse(level(x, 0.0)?, level(y, 0.0)?, true),
         _ => return Err("not a step (press, down, up, stick, trigger, key, mouse, click)".into()),
     })
@@ -329,6 +340,8 @@ impl Scripted {
             // A button's latest step decides when it goes up: a release an
             // earlier press left pending is dropped.
             match step.what {
+                What::Set(key, to) => crate::settings::script_set(key, to),
+                What::Own => crate::settings::script_own(),
                 What::Press(bit, held) => {
                     self.buttons |= bit;
                     self.releases.retain(|&(_, b)| b != bit);

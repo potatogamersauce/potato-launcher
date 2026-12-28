@@ -500,10 +500,23 @@ fn delta(from: Point, to: Point) -> Option<[i32; 2]> {
 /// starts, or a coordinate does not fit the record's fields.
 #[must_use]
 pub fn shape(id: u16, rgba: [u8; 4], contours: &[Contour]) -> Option<ShapeBody> {
-    if !contours.iter().all(Contour::closed) {
+    shape_fills(id, &[(rgba, contours)])
+}
+
+/// [`shape`] in several solid colours: each group of contours in its own.
+/// The groups must not overlap. `None` also for no group, or more than 3.
+#[must_use]
+pub fn shape_fills(id: u16, fills: &[([u8; 4], &[Contour])]) -> Option<ShapeBody> {
+    let fill_bits = match fills.len() {
+        1 => 1,
+        2 | 3 => 2,
+        _ => return None,
+    };
+    let contours = || fills.iter().flat_map(|&(_, contours)| contours);
+    if !contours().all(Contour::closed) {
         return None;
     }
-    let points = || contours.iter().flat_map(Contour::points);
+    let points = || contours().flat_map(Contour::points);
     let bounds = [
         points().map(|p| p.x).min().unwrap_or(0),
         points().map(|p| p.x).max().unwrap_or(0),
@@ -522,14 +535,23 @@ pub fn shape(id: u16, rgba: [u8; 4], contours: &[Contour]) -> Option<ShapeBody> 
     for value in bounds {
         bits.signed(value, count);
     }
-    // Byte-aligned from here: one solid fill style, no line styles, then
-    // one fill-index bit and no line-index bits.
+    // Byte-aligned from here: the solid fill styles, no line styles, then
+    // the fill-index bits and no line-index bits.
     bits.free = 0;
-    bits.bytes.extend([1, 0]);
-    bits.bytes.extend(rgba);
-    bits.bytes.extend([0, 0x10]);
-    for (index, contour) in contours.iter().enumerate() {
-        let first = index == 0;
+    bits.bytes.push(u8::try_from(fills.len()).ok()?);
+    for &(rgba, _) in fills {
+        bits.bytes.push(0);
+        bits.bytes.extend(rgba);
+    }
+    bits.bytes.extend([0, fill_bits << 4]);
+    // The fill style (from 1) in force, set by the first contour of a group.
+    let mut filling = 0;
+    let styled = (1u32..)
+        .zip(fills)
+        .flat_map(|(style, &(_, contours))| contours.iter().map(move |contour| (style, contour)));
+    for (style, contour) in styled {
+        let first = style != filling;
+        filling = style;
         bits.put(0, 1);
         bits.put(
             if first {
@@ -544,7 +566,7 @@ pub fn shape(id: u16, rgba: [u8; 4], contours: &[Contour]) -> Option<ShapeBody> 
         bits.signed(contour.start.x, count);
         bits.signed(contour.start.y, count);
         if first {
-            bits.put(1, 1);
+            bits.put(style, u32::from(fill_bits));
         }
         let mut at = contour.start;
         for edge in &contour.edges {

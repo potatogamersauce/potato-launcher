@@ -557,15 +557,17 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
         .map_or((0, 0), |([_, pooled, all], [_, taken])| (pooled, taken.saturating_sub(all.saturating_sub(pooled))));
     let [moved, moved_bytes, dropped, no_room] = crate::mips::compacted();
     let a = crate::hostmem::now();
-    let pools = a
-        .largest(crate::hostmem::Place::Card)
-        .iter()
-        .map(|(pool, bytes)| format!("{pool:?} {}", mb(*bytes)))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let [pools, pc_pools] = [crate::hostmem::Place::Card, crate::hostmem::Place::Pc].map(|place| {
+        a.largest(place)
+            .iter()
+            .map(|(pool, bytes)| format!("{pool:?} {}", mb(*bytes)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
     let free = mb(a.free[crate::hostmem::Place::Card as usize]);
     if crate::cardzones::times() {
-        tracing::info!("card memory by object (LARP_CARD_TIMES): {}", crate::hostmem::largest_objects(60));
+        tracing::info!("card memory by object (LARP_CARD_TIMES): {}", crate::hostmem::largest_objects(crate::hostmem::Place::Card, 60));
+        tracing::info!("PC memory by object (LARP_CARD_TIMES): {}", crate::hostmem::largest_objects(crate::hostmem::Place::Pc, 60));
         let [used, alive] = crate::resource::twins_used();
         let [slept, woke] = crate::residency::rests();
         tracing::info!(
@@ -599,6 +601,10 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
         geometry_own_mb = mb(own_pieces),
         geometry_resting_mb = mb(resting),
         geometry_large_buffers = large,
+        pc_pools = %pc_pools,
+        small_copies_in_pc = crate::shadow::SMALL[0].load(Relaxed),
+        windows_mapped_mb = mb(crate::shadow::MAPPED[0].load(Relaxed)),
+        windows_left_in_pc = crate::shadow::MAPPED[2].load(Relaxed),
         "card memory copies and geometry"
     );
     tracing::info!(

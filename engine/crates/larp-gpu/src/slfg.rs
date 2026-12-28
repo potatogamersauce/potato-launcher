@@ -427,7 +427,10 @@ fn default_adapter() -> Option<(String, windows::Win32::Foundation::LUID)> {
                 listed.push(adapter.GetDesc1().ok());
             }
         }
-        let desc = match first_tried(&listed) {
+        let chosen = crate::host::chosen_card().and_then(|card| {
+            listed.iter().position(|d| d.is_some_and(|d| crate::host::luid_number(d.AdapterLuid) == card))
+        });
+        let desc = match chosen.or_else(|| first_tried(&listed)) {
             // A card without a description is tried there too; it has no
             // LUID to check here.
             Some(at) => listed[at]?,

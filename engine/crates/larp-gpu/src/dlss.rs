@@ -333,6 +333,11 @@ pub fn answers() -> bool {
     wanted() && NOT_USED.get().is_none() && upscaler_of(taken()) != OWN
 }
 
+/// For the performance panel: who upscales, where that is not the title itself.
+pub(crate) fn upscaler_name() -> Option<&'static str> {
+    answers().then(|| name(upscaler_of(taken())))
+}
+
 /// The render size on the path DLSS or FSR answers for an output of `width` x
 /// `height`: the scale taken of it ([`scaled_size`]), bounded to 4096 pixels
 /// a side ([`MAX_TILES`] * [`GRID`], PR #6127).
@@ -1991,6 +1996,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 if let (Some(output), Some(far)) = (output_resource(list, out), input_resource(list, depth)) {
                     crate::farblur::record(list, state, output, far, ctx.flags & FFX_HDR != 0, &crate::farblur::Eye {
                         render,
+                        jitter: [read(desc, 0x168), read(desc, 0x16C)],
                         planes: [read(desc, 0x19C), read(desc, 0x1A0)],
                         fov: read(desc, 0x1A4),
                         depth_inverted: ctx.flags & FFX_DEPTH_INVERTED != 0,
@@ -2300,6 +2306,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             {
                 crate::farblur::record(list, state, output, far, ctx.flags & FFX_HDR != 0, &crate::farblur::Eye {
                     render,
+                    jitter: [read(desc, 0x168), read(desc, 0x16C)],
                     planes: [read(desc, 0x19C), read(desc, 0x1A0)],
                     fov: read(desc, 0x1A4),
                     depth_inverted: ctx.flags & FFX_DEPTH_INVERTED != 0,

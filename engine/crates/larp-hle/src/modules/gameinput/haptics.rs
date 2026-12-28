@@ -16,7 +16,9 @@
 //! that group's two channels into a ring; a thread of ours plays the ring on
 //! channels 3 and 4 (the actuators) of the controller's 4-channel USB audio
 //! endpoint, "Speakers (DualSense Wireless Controller)", through WASAPI in
-//! shared mode. Channels 1 and 2 (the pad's speaker) stay silent. When the
+//! shared mode. Channels 1 and 2 (the pad's speaker) stay silent unless
+//! `LARP_DS_SPEAKER` (a percentage) asks for them: this build has no sound of
+//! its own for the speaker, so it gets the same submix without the rumble. When the
 //! group has nothing to play the title skips it, and the endpoint plays
 //! silence.
 //!
@@ -32,7 +34,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 #[cfg(windows)]
 use std::sync::Condvar;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// The mixer's per-group output step (title offset) and its first 17 bytes
 /// (`push rsi; push rdi; push rbx; sub rsp, 0xa0; mov rsi, [rcx+0x7b0]`, all
@@ -78,6 +80,8 @@ static LOG: AtomicBool = AtomicBool::new(false);
 static DESCRIBED: AtomicBool = AtomicBool::new(false);
 /// Linear gain, as f32 bits.
 static GAIN: AtomicU32 = AtomicU32::new(0);
+/// The pad speaker's level, linear, as f32 bits; 0 leaves it silent.
+static SPEAKER: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HapticsSetting {
@@ -196,6 +200,45 @@ fn interleave(frames: &[[f32; 2]], gain: f32, channels: usize, out: &mut [f32]) 
     }
 }
 
+/// Takes the low notes out of the pad speaker's copy: the small speaker only rattles on them.
+#[derive(Default)]
+struct LowCut {
+    before: [f32; 2],
+    out: [f32; 2],
+}
+
+impl LowCut {
+    /// One pole at 250 Hz: `rc / (rc + dt)` at 48 kHz.
+    const KEEP: f32 = 0.968_3;
+
+    /// Writes `frames` on channels 1 and 2 of `out`, which `interleave` filled.
+    fn speak(&mut self, frames: &[[f32; 2]], level: f32, channels: usize, out: &mut [f32]) {
+        if channels < 4 || level <= 0.0 {
+            return;
+        }
+        for (frame, o) in frames.iter().zip(out.chunks_exact_mut(channels)) {
+            for side in 0..2 {
+                let x = if frame[side].is_finite() { frame[side] } else { 0.0 };
+                self.out[side] = Self::KEEP * (self.out[side] + x - self.before[side]);
+                self.before[side] = x;
+                o[side] = (self.out[side] * level).clamp(-1.0, 1.0);
+            }
+        }
+    }
+}
+
+/// `LARP_DS_SPEAKER`: 0 to 100 percent; anything else is silence.
+fn speaker_level(raw: Option<&str>) -> f32 {
+    let percent = raw.and_then(|v| v.trim().parse::<f32>().ok()).filter(|p| p.is_finite()).unwrap_or(0.0);
+    // Whole is as loud as the actuators' usual gain.
+    percent.clamp(0.0, 100.0) / 100.0 * 10f32.powf(DEFAULT_GAIN_DB / 20.0)
+}
+
+/// Sets the pad speaker's level live, in percent.
+pub(super) fn set_speaker(percent: &str) {
+    SPEAKER.store(speaker_level(Some(percent)).to_bits(), Ordering::Relaxed);
+}
+
 fn gain_from_env() -> f32 {
     let db = std::env::var("LARP_HAPTICS_GAIN_DB")
         .ok()
@@ -227,6 +270,8 @@ unsafe fn pad_haptics_group(base: usize) -> Option<usize> {
 
 /// In front of the mixer's per-group output step.
 unsafe extern "system" fn output_step(group: usize) -> usize {
+    // SAFETY: the title's group, on its mixer thread, after the frame's mix and effects.
+    unsafe { splash(group) };
     if ACTIVE.load(Ordering::Relaxed) {
         let base = IMAGE.load(Ordering::Relaxed);
         // SAFETY: the title's group, on its mixer thread, after the frame's mix and effects.
@@ -239,6 +284,81 @@ unsafe extern "system" fn output_step(group: usize) -> usize {
     let original = TRAMPOLINE.load(Ordering::Relaxed);
     // SAFETY: our trampoline executes the displaced prologue and jumps back.
     unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(original)(group) }
+}
+
+/// How loud the title's mix stays `since` ms after first person was left:
+/// the title plays a splash of water 0.5 to 1.5 s after it (measured on
+/// its own mix, up to three times as loud as the street before it), so
+/// the mix dips softly there and comes back.
+fn dip(since: u64) -> f32 {
+    const LOW: f32 = 0.12;
+    match since {
+        400..500 => 1.0 - (1.0 - LOW) * (since - 400) as f32 / 100.0,
+        500..1500 => LOW,
+        1500..1900 => LOW + (1.0 - LOW) * (since - 1500) as f32 / 400.0,
+        _ => 1.0,
+    }
+}
+
+/// Lays [`dip`] on the mix about to be handed out. `LARP_SPLASH_MS=0`
+/// leaves the mix alone; `LARP_GROUP_LOG=1` logs the mix's peak.
+///
+/// # Safety
+/// `group` is the live group the title's output step was called with.
+unsafe fn splash(group: usize) {
+    static ASKED: OnceLock<(bool, bool)> = OnceLock::new();
+    static GAIN: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+    let (log, quiet) = ASKED.get_or_init(|| {
+        (super::playstation::env_flag("LARP_GROUP_LOG"), std::env::var("LARP_SPLASH_MS").as_deref() != Ok("0"))
+    });
+    let since = crate::firstperson::since_left_ms();
+    let to = since.filter(|_| *quiet).map_or(1.0, dip);
+    let from = f32::from_bits(GAIN.swap(to.to_bits(), Ordering::Relaxed));
+    let change = from != 1.0 || to != 1.0;
+    if !*log && !change {
+        return;
+    }
+    // SAFETY: the live group's own fields, as in `take`.
+    unsafe {
+        let channels = (std::ptr::read_volatile((group + GROUP_CHANNELS) as *const u32) as usize).min(16);
+        let buffers = (group + GROUP_BUFFERS) as *const *mut f32;
+        let mut peak = 0.0f32;
+        for c in 0..channels {
+            let data = *buffers.add(c);
+            if data.is_null() {
+                continue;
+            }
+            let data = std::slice::from_raw_parts_mut(data, FRAME);
+            if change {
+                for (i, v) in data.iter_mut().enumerate() {
+                    *v *= from + (to - from) * i as f32 / FRAME as f32;
+                }
+            }
+            peak = data.iter().fold(peak, |p, v| p.max(v.abs()));
+        }
+        if *log {
+            static HELD: Mutex<Option<(std::time::Instant, f32)>> = Mutex::new(None);
+            let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+            let (at, most) = held.get_or_insert_with(|| (std::time::Instant::now(), 0.0));
+            *most = most.max(peak);
+            if at.elapsed().as_millis() >= 50 {
+                tracing::info!("groups: since switch {} | 0:{most:.4}", since.map_or(-1, |t| t as i64));
+                *held = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod dip_tests {
+    #[test]
+    fn the_mix_dips_only_around_the_splash() {
+        assert_eq!(super::dip(0), 1.0);
+        assert_eq!(super::dip(399), 1.0);
+        assert!(super::dip(1000) < 0.2);
+        assert!(super::dip(1899) > 0.99);
+        assert_eq!(super::dip(60_000), 1.0);
+    }
 }
 
 /// Copies the group's frame into the ring.
@@ -448,10 +568,8 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
     };
     let setting = parse_haptics_setting(std::env::var("LARP_DS_HAPTICS").ok().as_deref());
     match setting {
-        HapticsSetting::Off => {
-            tracing::debug!("haptics: disabled by LARP_DS_HAPTICS=0");
-            return;
-        }
+        // The mixer's hook stays: the first-person switch needs it (`splash`).
+        HapticsSetting::Off => tracing::debug!("haptics: disabled by LARP_DS_HAPTICS=0"),
         HapticsSetting::Auto if super::playstation::mode() == super::playstation::Mode::Off => {
             tracing::debug!("haptics: skipped because LARP_DUALSENSE=0");
             return;
@@ -500,6 +618,7 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
         );
     }
     GAIN.store(gain_from_env().to_bits(), Ordering::Relaxed);
+    SPEAKER.store(speaker_level(Some(std::env::var("LARP_DS_SPEAKER").as_deref().unwrap_or("50"))).to_bits(), Ordering::Relaxed);
     TRAMPOLINE.store(trampoline as usize, Ordering::Relaxed);
     IMAGE.store(base, Ordering::Relaxed);
     let mut patch = [0x90u8; OUTPUT_PROLOGUE.len()];
@@ -523,6 +642,9 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
         VirtualProtect(at as *const _, patch.len(), old, &mut old);
     }
     HOOKED.store(true, Ordering::Release);
+    if setting == HapticsSetting::Off {
+        return;
+    }
     if setting == HapticsSetting::ForceOn || super::playstation::present() {
         start_player();
     } else {
@@ -535,7 +657,7 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
 /// Plays the ring on the controller's audio endpoint.
 #[cfg(windows)]
 mod player {
-    use super::{BACKLOG, GAIN, LOG, RATE, STOPPING, interleave, lock};
+    use super::{BACKLOG, GAIN, LOG, LowCut, RATE, SPEAKER, STOPPING, interleave, lock};
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
@@ -733,6 +855,7 @@ mod player {
             let target = TARGET_FRAMES.min(size);
             let mut frames = vec![[0f32; 2]; size as usize];
             let mut mixed = vec![0f32; size as usize * channels];
+            let mut low_cut = LowCut::default();
             let mut logged = Instant::now();
             let (mut played, mut starved) = (0u64, 0u64);
             while !STOPPING.load(Ordering::Acquire) {
@@ -767,6 +890,8 @@ mod player {
                     let gain = f32::from_bits(GAIN.load(Ordering::Relaxed));
                     let out = &mut mixed[..got * channels];
                     interleave(&frames[..got], gain, channels, out);
+                    let level = f32::from_bits(SPEAKER.load(Ordering::Relaxed));
+                    low_cut.speak(&frames[..got], level, channels, out);
                     if float {
                         std::ptr::copy_nonoverlapping(out.as_ptr(), data.cast::<f32>(), out.len());
                     } else {
@@ -850,6 +975,29 @@ mod tests {
         let mut out = [9.0f32; 4];
         interleave(&[[0.1, 0.2], [0.3, 0.4]], 1.0, 2, &mut out);
         assert_eq!(out, [0.0; 4]);
+    }
+
+    #[test]
+    fn speaker_is_silent_until_asked_and_loses_only_the_rumble() {
+        assert_eq!(speaker_level(None), 0.0);
+        assert_eq!(speaker_level(Some("loud")), 0.0);
+        assert_eq!(speaker_level(Some("-5")), 0.0);
+        assert_eq!(speaker_level(Some("900")), speaker_level(Some("100")));
+        let tone = |hz: f32| -> Vec<[f32; 2]> {
+            (0..4800).map(|i| [(i as f32 * hz * std::f32::consts::TAU / 48_000.0).sin() * 0.2; 2]).collect()
+        };
+        let peak = |hz: f32, level: f32| {
+            let frames = tone(hz);
+            let mut out = vec![0.0f32; frames.len() * 4];
+            interleave(&frames, 1.0, 4, &mut out);
+            LowCut::default().speak(&frames, level, 4, &mut out);
+            // The actuators' channels stay as they were.
+            assert!(frames.iter().zip(out.chunks(4)).all(|(f, o)| o[2] == f[0] && o[3] == f[1]));
+            out.chunks(4).skip(2400).map(|o| o[0].abs().max(o[1].abs())).fold(0.0, f32::max)
+        };
+        assert_eq!(peak(1000.0, 0.0), 0.0);
+        assert!(peak(1000.0, 1.0) > 0.18);
+        assert!(peak(40.0, 1.0) < 0.05);
     }
 
     #[cfg(windows)]

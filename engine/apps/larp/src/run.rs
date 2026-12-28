@@ -171,25 +171,24 @@ pub fn run(
 
     // Native PlayStation button prompts (Cross / Circle / Square / Triangle / L1-R2 / Touchpad)
     // and PC Keyboard key-cap prompts:
-    //   LARP_PROMPTS=auto (default): follows the device used last (`show_buttons_of`), and starts with:
-    //     LARP_CONTROLS=mnk                      -> keyboard key caps
-    //     a DualSense/DS4 pad is connected       -> PlayStation prompts
-    //     LARP_CONTROLS=pad, or an XInput pad    -> stock Xbox prompts
-    //     no controller at all                   -> keyboard key caps
+    //   LARP_PROMPTS=auto (default): follows the device used last (`show_buttons_of`), and starts with
+    //   the one the last game ended with ([`first_pictures`]): a pad that only lies there shows nothing.
     //   LARP_PROMPTS=playstation|ps|dualsense: force PlayStation prompts
     //   LARP_PROMPTS=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
     //   LARP_PROMPTS=xbox: keep stock Xbox prompts
     {
         let asked = prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref());
         let style = match asked {
-            PromptsAsked::Auto => auto_prompt_style(),
-            PromptsAsked::Xbox => None,
-            PromptsAsked::Forced(style) => Some(style),
+            PromptsAsked::Forced(style @ larp_game::prompts::Style::KeyCaps) => Some(style),
+            PromptsAsked::Auto => first_pictures(&cfg.data_dir, None),
+            PromptsAsked::Xbox => first_pictures(&cfg.data_dir, Some(None)),
+            PromptsAsked::Forced(style) => first_pictures(&cfg.data_dir, Some(Some(style))),
         };
         // The menu names a pad's buttons as the game does.
         larp_hle::settings::playstation_buttons(style == Some(larp_game::prompts::Style::PlayStation));
         if larp_hle::modules::gameinput::mouse::mnk_enabled() {
             larp_game::prompts::use_bound_keys(larp_hle::modules::gameinput::mouse::bound_keys());
+            larp_game::prompts::use_wheel_keys(larp_hle::modules::gameinput::mouse::wheel_keys());
         }
         if let Some(b) = build {
             // SAFETY: the image is mapped and bound, its offsets are its build's, and no title thread runs yet.
@@ -228,7 +227,7 @@ pub fn run(
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
     if let Some(res) = larp_hle::settings::requested_resolution() {
         let series_s = matches!(console, Console::SeriesS);
-        if matches!(res, (3440, 1440) | (5120, 1440)) {
+        if !larp_core::title_mode(res) {
             let legacy = if larp_hle::modules::d3d12x::virtual_hud() {
                 anyhow::ensure!(!series_s, "experimental virtual HUD requires Series X");
                 let size = larp_hle::modules::d3d12x::selected_virtual_size(res)
@@ -310,6 +309,8 @@ pub fn run(
     unsafe { larp_hle::mousehook::install(image.base()) };
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::scriptstick::install(image.base()) };
+    // SAFETY: as above.
+    unsafe { larp_hle::minigame::install(image.base()) };
     // SAFETY: as above.
     unsafe { larp_hle::aimassist::install(image.base()) };
     // Keyboard driving and the vehicle camera auto-center switch (both opt-in).
@@ -821,7 +822,15 @@ fn show_buttons_of(hand: larp_hle::modules::gameinput::InHand) {
     let style = pictures_of(hand, PAD_PICTURES.get().copied().flatten());
     larp_game::prompts::hook::show(style);
     larp_hle::settings::playstation_buttons(style == Some(larp_game::prompts::Style::PlayStation));
+    // For the next start; a failure only costs that.
+    let pad = matches!(hand, larp_hle::modules::gameinput::InHand::PlayStation | larp_hle::modules::gameinput::InHand::Xbox);
+    if let Some(file) = LAST_DEVICE.get() {
+        let _ = std::fs::write(file, if pad { "controller" } else { "keyboard" });
+    }
 }
+
+/// Where the device used last is kept from one start to the next.
+static LAST_DEVICE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 fn pictures_of(
     hand: larp_hle::modules::gameinput::InHand,
@@ -831,55 +840,45 @@ fn pictures_of(
     use larp_hle::modules::gameinput::InHand;
     match (hand, chosen) {
         (InHand::Keyboard, _) => Some(Style::KeyCaps),
+        (InHand::Wheel, _) => Some(Style::WheelKeys),
         (_, Some(pad)) => pad,
         (InHand::PlayStation, None) => Some(Style::PlayStation),
         (InHand::Xbox, None) => None,
     }
 }
 
-/// The prompt style `LARP_PROMPTS=auto` starts with: key caps when
-/// mouse & keyboard is asked for (`LARP_CONTROLS=mnk`) or no controller is
-/// connected, PlayStation symbols for a DualSense/DS4, else the stock Xbox
-/// prompts (`None`).
-fn auto_prompt_style() -> Option<larp_game::prompts::Style> {
-    use larp_hle::modules::gameinput::{self, mouse::ControlsMode};
+/// The pictures the game starts with, before anything is pressed: a pad's when the last game ended with one
+/// in hand and it is there again, else the keys. `chosen`: as [`PAD_PICTURES`].
+fn first_pictures(
+    data_dir: &std::path::Path,
+    chosen: Option<Option<larp_game::prompts::Style>>,
+) -> Option<larp_game::prompts::Style> {
+    use larp_hle::modules::gameinput;
+    let file = LAST_DEVICE.get_or_init(|| data_dir.join("last_device.txt"));
+    let with_pad = std::fs::read_to_string(file).is_ok_and(|text| text.trim() == "controller");
     let mode = gameinput::mouse::controls_mode();
-    let style = pick_prompt_style(
-        mode,
-        gameinput::playstation_pad_present,
-        gameinput::xinput_pad_present,
-    );
-    tracing::info!(
-        controls = match mode {
-            ControlsMode::Mnk => "mnk",
-            ControlsMode::Pad => "pad",
-            ControlsMode::Auto => "auto",
-        },
-        style = match style {
-            Some(larp_game::prompts::Style::KeyCaps) => "key caps",
-            Some(larp_game::prompts::Style::PlayStation) => "PlayStation",
-            None => "Xbox",
-        },
-        "prompts: LARP_PROMPTS=auto picked the button style"
-    );
+    let style = pick_prompt_style(mode, with_pad, chosen, gameinput::playstation_pad_present, gameinput::xinput_pad_present);
+    tracing::info!(?mode, with_pad, ?style, "prompts: the button pictures to start with");
     style
 }
 
-/// [`auto_prompt_style`]'s choice; the pad checks are asked only when needed
+/// [`first_pictures`]'s choice; the pad checks are asked only when needed
 /// (an empty XInput slot is slow to answer).
 fn pick_prompt_style(
     mode: larp_hle::modules::gameinput::mouse::ControlsMode,
+    with_pad: bool,
+    chosen: Option<Option<larp_game::prompts::Style>>,
     playstation_pad: impl FnOnce() -> bool,
     xinput_pad: impl FnOnce() -> bool,
 ) -> Option<larp_game::prompts::Style> {
     use larp_game::prompts::Style;
     use larp_hle::modules::gameinput::mouse::ControlsMode;
-    if mode == ControlsMode::Mnk {
+    if mode == ControlsMode::Mnk || mode == ControlsMode::Auto && !with_pad {
         Some(Style::KeyCaps)
     } else if playstation_pad() {
-        Some(Style::PlayStation)
+        chosen.unwrap_or(Some(Style::PlayStation))
     } else if mode == ControlsMode::Pad || xinput_pad() {
-        None
+        chosen.unwrap_or(None)
     } else {
         Some(Style::KeyCaps)
     }
@@ -916,32 +915,42 @@ mod prompt_style_tests {
 
     #[test]
     fn mouse_and_keyboard_asked_for_shows_key_caps_even_with_pads() {
-        assert_eq!(pick_prompt_style(ControlsMode::Mnk, || true, || true), Some(Style::KeyCaps));
+        assert_eq!(pick_prompt_style(ControlsMode::Mnk, true, None, || true, || true), Some(Style::KeyCaps));
     }
 
     #[test]
     fn playstation_pad_shows_playstation_symbols() {
-        assert_eq!(pick_prompt_style(ControlsMode::Auto, || true, || false), Some(Style::PlayStation));
-        assert_eq!(pick_prompt_style(ControlsMode::Pad, || true, || false), Some(Style::PlayStation));
+        assert_eq!(pick_prompt_style(ControlsMode::Auto, true, None, || true, || false), Some(Style::PlayStation));
+        assert_eq!(pick_prompt_style(ControlsMode::Pad, false, None, || true, || false), Some(Style::PlayStation));
     }
 
     #[test]
     fn xbox_pad_or_pad_mode_keeps_xbox_prompts() {
-        assert_eq!(pick_prompt_style(ControlsMode::Auto, || false, || true), None);
-        assert_eq!(pick_prompt_style(ControlsMode::Pad, || false, || false), None);
+        assert_eq!(pick_prompt_style(ControlsMode::Auto, true, None, || false, || true), None);
+        assert_eq!(pick_prompt_style(ControlsMode::Pad, false, None, || false, || false), None);
+    }
+
+    #[test]
+    fn a_pad_that_only_lies_there_shows_the_keys() {
+        let chosen = Some(Some(Style::PlayStation));
+        assert_eq!(pick_prompt_style(ControlsMode::Auto, false, chosen, || true, || true), Some(Style::KeyCaps));
+        assert_eq!(pick_prompt_style(ControlsMode::Auto, true, chosen, || false, || true), Some(Style::PlayStation));
+        assert_eq!(pick_prompt_style(ControlsMode::Auto, true, Some(None), || true, || false), None);
+        assert_eq!(pick_prompt_style(ControlsMode::Auto, true, chosen, || false, || false), Some(Style::KeyCaps));
     }
 
     #[test]
     fn no_controller_shows_key_caps() {
-        assert_eq!(pick_prompt_style(ControlsMode::Auto, || false, || false), Some(Style::KeyCaps));
+        assert_eq!(pick_prompt_style(ControlsMode::Auto, true, None, || false, || false), Some(Style::KeyCaps));
     }
 
     #[test]
     fn pictures_follow_the_hands_and_a_chosen_pad_look() {
         use super::pictures_of;
-        use larp_hle::modules::gameinput::InHand::{Keyboard, PlayStation, Xbox};
+        use larp_hle::modules::gameinput::InHand::{Keyboard, PlayStation, Wheel, Xbox};
         for chosen in [None, Some(None), Some(Some(Style::PlayStation))] {
             assert_eq!(pictures_of(Keyboard, chosen), Some(Style::KeyCaps));
+            assert_eq!(pictures_of(Wheel, chosen), Some(Style::WheelKeys));
         }
         assert_eq!(pictures_of(Xbox, None), None);
         assert_eq!(pictures_of(PlayStation, None), Some(Style::PlayStation));
@@ -953,6 +962,8 @@ mod prompt_style_tests {
     fn mnk_never_asks_about_pads() {
         let style = pick_prompt_style(
             ControlsMode::Mnk,
+            true,
+            None,
             || panic!("PlayStation check asked"),
             || panic!("XInput check asked"),
         );
@@ -972,7 +983,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
     let Ok(storage) = cfg.data_subdir(&format!("{:08X}/storage", title.id)) else { return (stream, card) };
     let settings = storage.with_file_name("settings.ini");
     let value = |key: &str| larp_hle::settings::menu_value(&settings, key);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 18] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 19] = [
         ("controls", "LARP_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -1017,6 +1028,12 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             "10" => Some("10"),
             "12" => Some("12"),
             "14" => Some("14"),
+            _ => None,
+        }),
+        ("ds_speaker", "LARP_DS_SPEAKER", |v| match v {
+            "25" => Some("25"),
+            "50" => Some("50"),
+            "100" => Some("100"),
             _ => None,
         }),
         ("mfg_unlocker", "LARP_MFG_UNLOCKER", |v| (v == "1").then_some("1")),

@@ -212,7 +212,7 @@ pub extern "system" fn CreateWindowExA(
 /// A console title sizes its window to its render target (
 /// the title: 3840x2160 on a Series X), which can exceed the host's screen.
 /// A top-level window larger than the work area is shrunk to fit, keeping
-/// its proportions, and centred; what it shows is scaled to it (the swap
+/// its proportions, and centred on the main screen; what it shows is scaled to it (the swap
 /// chain stretches).
 fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
     let mut area = RECT::default();
@@ -220,7 +220,9 @@ fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32,
     let known =
         unsafe { wm::SystemParametersInfoW(wm::SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0) };
     let fitted = fit_into(&area, width, height);
-    if !parent.is_null() || known == 0 || fitted == (width, height) {
+    // A smaller one whose place is left to Windows can come up on any screen: it belongs on the main one too.
+    let anywhere = x == wm::CW_USEDEFAULT && width > 0 && height > 0;
+    if !parent.is_null() || known == 0 || fitted == (width, height) && !anywhere {
         return (x, y, width, height);
     }
     tracing::debug!(width, height, to = ?fitted, "title window: fitted to the screen");

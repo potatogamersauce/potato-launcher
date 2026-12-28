@@ -45,12 +45,12 @@ class Parts
     public static bool OptiMissing { get { return OptiOn && !File.Exists(Path.Combine(OptiDir, "OptiScaler.dll")); } }
     /// Fetches OptiScaler instead of the makers' files.
     public bool Opti;
-    void GetOpti()
+    public void GetOpti(string from = OptiFrom, string sha = OptiSha, Action<double> at = null)
     {
         App.Log("fetching OptiScaler " + OptiVersion); Directory.CreateDirectory(App.LogsDir); string pack = Path.Combine(App.LogsDir, "fetch.7z"), made = OptiDir + ".new";
         try
         {
-            Fetch(OptiFrom, pack, OptiSha, x => Tell("OptiScaler", x)); if (Directory.Exists(made)) Directory.Delete(made, true); Directory.CreateDirectory(made);
+            Fetch(from, pack, sha, at ?? (x => Tell("OptiScaler", x))); if (Directory.Exists(made)) Directory.Delete(made, true); Directory.CreateDirectory(made);
             // .NET cannot open this kind of archive, Windows' own tar can (Windows 11, and 10 with its updates).
             string tar = Path.Combine(Environment.SystemDirectory, "tar.exe"); if (!File.Exists(tar)) throw new InvalidOperationException("this Windows has no tar.exe to unpack it.");
             using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(tar, "-xf \"" + pack + "\" -C \"" + made + "\"") { UseShellExecute = false, CreateNoWindow = true })) { if (!p.WaitForExit(180000)) { p.Kill(); throw new TimeoutException("unpacking took too long."); } if (p.ExitCode != 0) throw new InvalidDataException("this Windows could not unpack it. Unpack OptiScaler " + OptiVersion + " yourself into " + App.Shown(OptiDir) + "."); }
@@ -61,20 +61,20 @@ class Parts
         finally { File.Delete(pack); if (Directory.Exists(made)) Directory.Delete(made, true); }
     }
 
-    // ---- ANR frame generation (beta), only for players who switch it on: https://github.com/apex-compute/ANR. Its package has
-    // the build of OptiScaler (GPL-3.0) it needs, which answers the game's DLSS frame generation with it. A closed beta: Potato
+    // ---- ANR frame generation, only for players who switch it on: https://github.com/apex-compute/ANR. Its package has
+    // the build of OptiScaler (GPL-3.0) it needs, which answers the game's DLSS frame generation with it. Potato
     // never carries it. It has a folder of its own, apart from the player's OptiScaler.
     public const string AnrVersion = "FG-V.B20"; const string AnrFrom = "https://github.com/apex-compute/ANR/releases/download/FG-V.B20/anr-fg-V.B20-full.zip", AnrSha = "999E8B08AC177749880D75018BBE02F6D184730BBD3BB13B68633860BF491598";
     public static string AnrDir { get { return Path.Combine(App.EngineDir(App.Mode), "anr"); } }
     public static bool AnrOn { get { return App.Config.Get("fast", "LARP_ANR") == "1"; } }
     public static bool AnrMissing { get { return AnrOn && !File.Exists(Path.Combine(AnrDir, "OptiScaler.dll")); } }
     public bool Anr;
-    void GetAnr()
+    public void GetAnr(string from = AnrFrom, string sha = AnrSha, Action<double> at = null)
     {
         App.Log("fetching ANR " + AnrVersion); Directory.CreateDirectory(App.LogsDir); string pack = Path.Combine(App.LogsDir, "fetch.zip"), made = AnrDir + ".new";
         try
         {
-            Fetch(AnrFrom, pack, AnrSha, x => Tell("ANR", x)); if (Directory.Exists(made)) Directory.Delete(made, true);
+            Fetch(from, pack, sha, at ?? (x => Tell("ANR", x))); if (Directory.Exists(made)) Directory.Delete(made, true);
             // Its game files and licence only: its installer scripts are not needed.
             using (var z = ZipFile.OpenRead(pack)) foreach (var e in z.Entries)
                 {
@@ -138,7 +138,7 @@ class Parts
             var b = new byte[1 << 17]; long done = 0, all = r.ContentLength; int n;
             while ((n = s.Read(b, 0, b.Length)) > 0) { if (stop) throw new OperationCanceledException(); f.Write(b, 0, n); done += n; if (all > 0) at((double)done / all); }
         }
-        Check(to, sha, Path.GetFileName(new Uri(from).LocalPath));
+        if (sha != null) Check(to, sha, Path.GetFileName(new Uri(from).LocalPath));
     }
     void Tell(string what, double part) { Part = part; Text = what + ", " + (int)(part * 100) + "%"; if ((DateTime.Now - told).TotalMilliseconds < 400) return; told = DateTime.Now; var h = Changed; if (h != null) h(); }
 }

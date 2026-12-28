@@ -13,6 +13,10 @@
 //! of the far pixels around it, never of near ones, so a person before a far wood gets no halo.
 //! Looking through a scope or zooming moves the start away by as much as the picture is enlarged.
 //!
+//! The same pass puts a thin haze over what is far (`distance_haze`, `LARP_DISTANCE_HAZE`): it fades into
+//! the mean of the far picture around and above it, mostly sky, as air does. A flat or missing texture far
+//! away keeps its shape under the blur; the haze takes its colour and contrast. The sky itself has none.
+//!
 //! A failure is said once and gives the pass up for the run: the picture stays as it was.
 
 use std::sync::OnceLock;
@@ -26,6 +30,21 @@ use crate::host::HostList;
 /// 0 off, 1 light, 2 medium, 3 strong.
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
+/// The haze, 0 off, 1 light, 2 medium, 3 strong.
+static HAZE: AtomicU32 = AtomicU32::new(0);
+
+/// Asks for a level of haze, 0 (off) to 3 (strong); taken at the next frame.
+pub fn ask_haze(level: f64) {
+    HAZE.store(if level.is_finite() { level.clamp(0.0, 3.0) as u32 } else { 0 }, Relaxed);
+}
+
+/// How much of a far thing the haze takes at the most, and the metres where it starts and where it is whole.
+fn haze(asked: u32) -> f32 {
+    [0.0, 0.25, 0.42, 0.62][asked.min(3) as usize]
+}
+const HAZE_FROM: f32 = 130.0;
+const HAZE_WHOLE: f32 = 1100.0;
+
 /// Asks for a level, 0 (off) to 3 (strong); taken at the next frame.
 pub fn ask(level: f64) {
     ASKED.store(if level.is_finite() { level.clamp(0.0, 3.0) as u32 } else { 0 }, Relaxed);
@@ -34,9 +53,9 @@ pub fn ask(level: f64) {
 /// Metres where it starts and where it is whole, and its radius in pixels of a picture 1080 high.
 fn level(asked: u32) -> Option<[f32; 3]> {
     match asked {
-        1 => Some([90.0, 350.0, 1.1]),
-        2 => Some([60.0, 250.0, 1.8]),
-        3 => Some([40.0, 170.0, 2.8]),
+        1 => Some([140.0, 600.0, 0.7]),
+        2 => Some([90.0, 350.0, 1.2]),
+        3 => Some([50.0, 200.0, 2.2]),
         _ => None,
     }
 }
@@ -46,6 +65,8 @@ fn level(asked: u32) -> Option<[f32; 3]> {
 pub(crate) struct Eye {
     /// The depth's part that was drawn.
     pub render: [u32; 2],
+    /// By how many of the depth's pixels the frame was drawn aside, as the title tells its upscaler.
+    pub jitter: [f32; 2],
     /// The two planes, whichever way round, and the vertical field of view in radians.
     pub planes: [f32; 2],
     pub fov: f32,
@@ -69,6 +90,10 @@ struct Constants {
     start: f32,
     whole: f32,
     radius: f32,
+    haze: f32,
+    haze_from: f32,
+    haze_whole: f32,
+    aside: [f32; 2],
 }
 const CONSTANTS: u32 = (size_of::<Constants>() / 4) as u32;
 
@@ -77,8 +102,12 @@ const ENDLESS: f32 = 1e7;
 /// The field of view the distances are meant for: half of 50 degrees.
 const USUAL_HALF: f32 = 0.4363;
 
-fn constants(asked: u32, size: [u32; 2], eye: &Eye) -> Option<Constants> {
-    let [start, whole, radius] = level(asked)?;
+fn constants(asked: u32, hazy: u32, size: [u32; 2], eye: &Eye) -> Option<Constants> {
+    if asked == 0 && hazy == 0 {
+        return None;
+    }
+    // The haze alone: the blur's distances with no radius.
+    let [start, whole, radius] = level(asked).unwrap_or([60.0, 250.0, 0.0]);
     let (near, far) = (eye.planes[0].min(eye.planes[1]), eye.planes[0].max(eye.planes[1]));
     if !(near > 0.0 && far > near) || size.contains(&0) || eye.render.contains(&0) {
         return None;
@@ -97,7 +126,7 @@ fn constants(asked: u32, size: [u32; 2], eye: &Eye) -> Option<Constants> {
     };
     // A picture shown larger than it is has larger pixels, and its grain with them: the root lies between.
     let radius = radius * (size[1] as f32 / 1080.0).sqrt();
-    Some(Constants { size, render: eye.render, a, b, c, start: start * zoom, whole: whole * zoom, radius })
+    Some(Constants { size, render: eye.render, a, b, c, start: start * zoom, whole: whole * zoom, radius, haze: haze(hazy), haze_from: HAZE_FROM * zoom, haze_whole: HAZE_WHOLE * zoom, aside: eye.jitter.map(|j| if j.abs() <= 1.0 { j } else { 0.0 }) })
 }
 
 const SOURCE: &str = r#"
@@ -112,22 +141,44 @@ cbuffer Now : register(b0) {
     float start;
     float whole;
     float radius;
+    float haze;
+    float haze_from;
+    float haze_whole;
+    float aside_x;
+    float aside_y;
 };
 // 0 near, 1 far.
+float metres(float d) {
+    return a / max(d * b + c, 1e-9);
+}
 float far_of(float d) {
-    float away = a / max(d * b + c, 1e-9);
-    return smoothstep(start, whole, away);
+    return smoothstep(start, whole, metres(d));
 }
 int2 cell(float2 at) {
     return clamp(int2(at / float2(size) * float2(render)), int2(0, 0), int2(render) - 1);
 }
-// The nearest thing at and around a pixel: edges of near things stay whole.
-float far_here(float2 at) {
-    float2 step = float2(size) / float2(render) * 0.5;
-    float f = far_of(depth.Load(int3(cell(at + float2(-step.x, -step.y)), 0)));
-    f = min(f, far_of(depth.Load(int3(cell(at + float2(step.x, -step.y)), 0))));
-    f = min(f, far_of(depth.Load(int3(cell(at + float2(-step.x, step.y)), 0))));
-    return min(f, far_of(depth.Load(int3(cell(at + float2(step.x, step.y)), 0))));
+float haze_of(float m) {
+    // From five kilometres on it is the sky, or as good as that.
+    return haze * smoothstep(haze_from, haze_whole, m) * (1.0 - smoothstep(5000.0, 7000.0, m));
+}
+// How far a pixel counts as (x) and its haze (y): the mean of the sixteen depths around it, weighed by a
+// smooth curve. The depth is smaller than the picture and moves by a part of a pixel every frame; taken
+// as it is (and `aside` left in), whole blocks at every skyline had the haze and their neighbours not, and changed each frame.
+float2 far_here(float2 at) {
+    float2 p = at / float2(size) * float2(render) - 0.5 + float2(aside_x, aside_y);
+    int2 first = int2(floor(p)) - 1;
+    float2 t = p - floor(p);
+    float2 u = 1.0 - t;
+    float2 w[4] = { u * u * u / 6.0, (3.0 * t * t * t - 6.0 * t * t + 4.0) / 6.0, (3.0 * u * u * u - 6.0 * u * u + 4.0) / 6.0, t * t * t / 6.0 };
+    float2 sum = 0.0;
+    [unroll] for (int y = 0; y < 4; y++) {
+        [unroll] for (int x = 0; x < 4; x++) {
+            float m = metres(depth.Load(int3(clamp(first + int2(x, y), int2(0, 0), int2(render) - 1), 0)));
+            sum += float2(smoothstep(start, whole, m), haze_of(m)) * (w[x].x * w[y].y);
+        }
+    }
+    // Where half of what is around is near, nothing is softened: edges of near things stay whole.
+    return float2(saturate(sum.x * 2.0 - 1.0), sum.y);
 }
 static const float2 around[12] = {
     float2(1.0, 0.0), float2(0.866, 0.5), float2(0.5, 0.866), float2(0.0, 1.0), float2(-0.5, 0.866), float2(-0.866, 0.5),
@@ -137,8 +188,10 @@ static const float2 around[12] = {
 void main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= size)) return;
     float2 at = float2(id.xy) + 0.5;
-    float f = far_here(at);
-    if (f <= 0.01) return;
+    float2 there = far_here(at);
+    float f = there.x;
+    float h = there.y;
+    if (f <= 0.01 && h <= 0.004) return;
     float4 here = picture.Load(int3(id.xy, 0));
     float3 sum = here.rgb;
     float weight = 1.0;
@@ -150,7 +203,22 @@ void main(uint3 id : SV_DispatchThreadID) {
         sum += picture.SampleLevel(smooth, to / float2(size), 0).rgb * w;
         weight += w;
     }
-    result[id.xy] = float4(sum / weight, here.a);
+    float3 seen = sum / weight;
+    if (h > 0.004) {
+        // Around and above, where the sky is; the far part of it only.
+        float reach = float(size.y) * 0.055;
+        float3 air = seen * 0.5;
+        float all = 0.5;
+        [unroll] for (uint k = 0; k < 12; k++) {
+            float2 to = at + (around[k] * ((k & 1u) != 0u ? 0.5 : 1.0) - float2(0.0, 0.7)) * reach;
+            float m = metres(depth.Load(int3(cell(to), 0)));
+            float w = smoothstep(start, whole, m) * (m > 5000.0 ? 2.0 : 0.6);
+            air += picture.SampleLevel(smooth, saturate(to / float2(size)), 0).rgb * w;
+            all += w;
+        }
+        seen = lerp(seen, air / all, h);
+    }
+    result[id.xy] = float4(seen, here.a);
 }
 "#;
 
@@ -275,13 +343,14 @@ pub(crate) fn record(
     eye: &Eye,
 ) {
     let asked = ASKED.load(Relaxed);
-    if asked == 0 || GIVEN_UP.get().is_some() {
+    let hazy = HAZE.load(Relaxed);
+    if asked == 0 && hazy == 0 || GIVEN_UP.get().is_some() {
         return;
     }
     // SAFETY: live resources.
     let (desc, depth_desc) = unsafe { (output.GetDesc(), depth.GetDesc()) };
     let size = [desc.Width as u32, desc.Height];
-    let Some(constants) = constants(asked, size, eye) else { return };
+    let Some(constants) = constants(asked, hazy, size, eye) else { return };
     if depth_desc.SampleDesc.Count != 1 || depth_desc.Flags.0 & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE.0 != 0 {
         return give_up("the depth cannot be read by shaders".to_owned());
     }
@@ -340,7 +409,7 @@ pub(crate) fn record(
     state.after_foreign(list);
     static SAID: std::sync::Once = std::sync::Once::new();
     SAID.call_once(|| {
-        tracing::info!(level = asked, ?constants, depth = depth_desc.Format.0, "distance blur: running behind the upscaler");
+        tracing::info!(level = asked, haze = hazy, ?constants, depth = depth_desc.Format.0, "distance blur: running behind the upscaler");
     });
 }
 
@@ -356,8 +425,8 @@ mod tests {
     fn depth_gives_the_distance_whichever_way_it_runs() {
         for far in [10_000.0f32, f32::INFINITY] {
             for inverted in [true, false] {
-                let eye = Eye { render: [1280, 720], planes: [far, 0.1], fov: 0.8, depth_inverted: inverted };
-                let c = constants(2, [1280, 720], &eye).unwrap();
+                let eye = Eye { render: [1280, 720], jitter: [0.0; 2], planes: [far, 0.1], fov: 0.8, depth_inverted: inverted };
+                let c = constants(2, 0, [1280, 720], &eye).unwrap();
                 for z in [0.1f32, 5.0, 90.0] {
                     // As a projection writes it.
                     let plain = if far.is_finite() { far / (far - 0.1) * (1.0 - 0.1 / z) } else { 1.0 - 0.1 / z };
@@ -370,13 +439,15 @@ mod tests {
 
     #[test]
     fn a_scope_moves_the_start_away_and_off_is_off() {
-        let eye = |fov| Eye { render: [1280, 720], planes: [0.1, 9000.0], fov, depth_inverted: true };
-        let usual = constants(1, [1920, 1080], &eye(0.87)).unwrap();
-        assert!((usual.start - 90.0).abs() < 1.0, "{usual:?}");
-        assert!(constants(1, [1920, 1080], &eye(0.1)).unwrap().start > 700.0);
-        assert!((constants(1, [1920, 1080], &eye(1.4)).unwrap().start - 90.0).abs() < 1e-3, "a wide view changes nothing");
-        assert!(constants(0, [1920, 1080], &eye(0.87)).is_none());
-        assert!(constants(1, [1920, 1080], &Eye { planes: [0.0, 0.0], ..eye(0.87) }).is_none());
+        let eye = |fov| Eye { render: [1280, 720], jitter: [0.0; 2], planes: [0.1, 9000.0], fov, depth_inverted: true };
+        let usual = constants(1, 0, [1920, 1080], &eye(0.87)).unwrap();
+        assert!((usual.start - 140.0).abs() < 1.0, "{usual:?}");
+        assert!(constants(1, 0, [1920, 1080], &eye(0.1)).unwrap().start > 700.0);
+        assert!((constants(1, 0, [1920, 1080], &eye(1.4)).unwrap().start - 140.0).abs() < 1e-3, "a wide view changes nothing");
+        assert!(constants(0, 0, [1920, 1080], &eye(0.87)).is_none());
+        let only = constants(0, 2, [1920, 1080], &eye(0.87)).unwrap();
+        assert!(only.radius == 0.0 && only.haze > 0.0 && usual.haze == 0.0, "the haze alone, the blur alone");
+        assert!(constants(1, 0, [1920, 1080], &Eye { planes: [0.0, 0.0], ..eye(0.87) }).is_none());
     }
 
     #[test]

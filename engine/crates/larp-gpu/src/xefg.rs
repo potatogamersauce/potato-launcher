@@ -158,6 +158,7 @@ struct Api {
     tag_resource: unsafe extern "C" fn(Handle, *mut c_void, u32, *const ResourceData) -> i32,
     tag_constants: unsafe extern "C" fn(Handle, u32, *const FrameConstants) -> i32,
     set_present_id: unsafe extern "C" fn(Handle, u32) -> i32,
+    set_ui_composition: Option<unsafe extern "C" fn(Handle, u32) -> i32>,
     last_status: unsafe extern "C" fn(Handle, *mut PresentStatus) -> i32,
     enable_debug_feature: Option<unsafe extern "C" fn(Handle, u32, u32, *mut c_void) -> i32>,
     xell_create: unsafe extern "C" fn(*mut c_void, *mut Handle) -> i32,
@@ -363,6 +364,10 @@ fn load() -> Result<Api, String> {
         tag_resource: f!(fg, c"xefgSwapChainD3D12TagFrameResource"),
         tag_constants: f!(fg, c"xefgSwapChainTagFrameConstants"),
         set_present_id: f!(fg, c"xefgSwapChainSetPresentId"),
+        set_ui_composition: find(fg, c"xefgSwapChainSetUiCompositionState").ok().map(|p| {
+            // SAFETY: the SDK's export of `xefgSwapChainSetUiCompositionState`.
+            unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(Handle, u32) -> i32>(p) }
+        }),
         last_status: f!(fg, c"xefgSwapChainGetLastPresentStatus"),
         enable_debug_feature: find(fg, c"xefgSwapChainEnableDebugFeature").ok().map(|p| {
             // SAFETY: the SDK's export of `xefgSwapChainEnableDebugFeature`.
@@ -409,6 +414,8 @@ struct Running {
     id: u32,
     flags: u32,
     ui_mode: u32,
+    /// The interface kept out of the generated frames ([`compose`]), as last told to Intel's swap chain.
+    composed: bool,
     enabled: bool,
     tagged: bool,
     /// The frame id last given to `xellSleep`.
@@ -630,6 +637,7 @@ pub(crate) fn swap_chain(
         id: 0,
         flags,
         ui_mode,
+        composed: false,
         enabled: false,
         tagged: false,
         slept: None,
@@ -685,6 +693,11 @@ pub(crate) fn tag(
         set_enabled(api, r, false);
         return None;
     };
+    // Switched off while playing: Intel's swap chain stays, the generated pictures stop at once.
+    if crate::dlssfg::asked_count() == 0 {
+        set_enabled(api, r, false);
+        return None;
+    }
     let want = (if input.depth_inverted { INIT_INVERTED_DEPTH } else { 0 })
         | (if input.vectors_jittered { INIT_JITTERED_MV } else { 0 })
         | (if input.vectors_at_output { INIT_HIGH_RES_MV } else { 0 });
@@ -732,8 +745,9 @@ pub(crate) fn tag(
         if code == SUCCESS {
             code = (api.tag_resource)(r.fg, raw, id, &tag(RES_MOTION_VECTOR, &input.vectors, input.vectors_size, rest));
         }
-        if code == SUCCESS && r.ui_mode != UI_MODE_NONE {
-            if let Some((hudless_res, hudless_state)) = hudless {
+        if code == SUCCESS {
+            compose(api, r, hudless.is_some());
+            if r.composed && let Some((hudless_res, hudless_state)) = hudless {
                 code = (api.tag_resource)(r.fg, raw, id, &tag(RES_HUDLESS_COLOR, hudless_res, size, hudless_state));
             }
         }
@@ -766,6 +780,26 @@ fn sleep(api: &Api, r: &mut Running) {
         r.meter.sleep_ms += f64::from(ms);
         r.meter.sleep_longest_ms = r.meter.sleep_longest_ms.max(ms);
         r.slept = Some(r.id);
+    }
+}
+
+/// Intel's swap chain leaves the interface in the picture it bends (its default) until told to keep it out: without
+/// this call the picture without the interface is ignored and a shifted second mini map shows in the generated
+/// frames. Only for a frame that has such a picture: one without it would not be generated.
+fn compose(api: &Api, r: &mut Running, hudless: bool) {
+    let on = hudless && r.ui_mode != UI_MODE_NONE;
+    if r.composed == on {
+        return;
+    }
+    let Some(set) = api.set_ui_composition else { return };
+    // SAFETY: a live context.
+    let code = unsafe { set(r.fg, u32::from(on)) };
+    if code == SUCCESS {
+        r.composed = on;
+    }
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Relaxed) {
+        tracing::info!(on, code, "XeSS frame generation: the interface is kept out of the generated pictures (said once)");
     }
 }
 

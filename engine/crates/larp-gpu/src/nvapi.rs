@@ -1303,6 +1303,7 @@ fn can_qualify_rt_positions(
 /// triangle BLAS is made.
 pub(crate) fn qualify_rt_positions() {
     static PROFILE: OnceLock<()> = OnceLock::new();
+    crate::livequads::this_thread(); // (called before every translation; Potato)
     if !native_rt_requested() {
         return;
     }

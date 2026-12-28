@@ -18,10 +18,12 @@ use std::collections::HashSet;
 /// The text whose next character is the digit of the set shown.
 const TEXT: &[u8] = b"potato pictures: ";
 /// Pictures of one set are this far from the title's own in shape and sprite
-/// numbers; the title's own content of a sprite is at three times this.
+/// numbers; the title's own content of a sprite is at [`SETS`] times this.
 const APART: u16 = 1000;
 /// The classes of the three sets, by their number.
-const CLASSES: [&str; 3] = ["PotatoPictures0", "PotatoPictures1", "PotatoPictures2"];
+const CLASSES: [&str; SETS] = ["PotatoPictures0", "PotatoPictures1", "PotatoPictures2", "PotatoPictures3"];
+/// The title's own pictures, the key caps, the PlayStation symbols, the key caps at the wheel.
+pub(super) const SETS: usize = 4;
 /// The icon movie's own class on the title's sprite class: ours are made like it.
 const MODEL: &str = "SpriteAsset";
 
@@ -31,12 +33,12 @@ const PLACE_OBJECT_2: u16 = 26;
 const SYMBOL_CLASS: u16 = 76;
 const DO_ABC: u16 = 82;
 
-/// The title's movie and its redrawn copies: [stock, key caps, PlayStation].
-/// Gives the movie with all three, showing the set `shown` to begin with.
+/// The title's movie and its redrawn copies, in the order of [`SETS`].
+/// Gives the movie with all of them, showing the set `shown` to begin with.
 /// `None` when a movie is not built the way the icon movie is.
-pub(super) fn combine(movies: [&[u8]; 3], shown: u8) -> Option<Vec<u8>> {
+pub(super) fn combine(movies: [&[u8]; SETS], shown: u8) -> Option<Vec<u8>> {
     let (first, stock) = tags(movies[0])?;
-    let sets = [tags(movies[1])?.1, tags(movies[2])?.1];
+    let sets = [tags(movies[1])?.1, tags(movies[2])?.1, tags(movies[3])?.1];
     if sets.iter().any(|set| set.len() != stock.len()) {
         return None;
     }
@@ -63,11 +65,11 @@ pub(super) fn combine(movies: [&[u8]; 3], shown: u8) -> Option<Vec<u8>> {
             }
             DEFINE_SPRITE => {
                 let id = u16_at(tag.body, 0)?;
-                for (by, pictures) in [(3, 0), (1, 1), (2, 2)] {
+                for (by, pictures) in [(SETS as u16, 0), (1, 1), (2, 2), (3, 3)] {
                     put(&mut out, tag.code, &sprite_of(tag.body, id + by * APART, pictures)?)?;
                 }
                 let mut all = tag.body.get(..4)?.to_vec();
-                for (depth, from) in [(1u16, 3), (2, 1), (3, 2)] {
+                for (depth, from) in [(1u16, SETS as u16), (2, 1), (3, 2), (4, 3)] {
                     let mut place = vec![0x06];
                     place.extend(depth.to_le_bytes());
                     place.extend((id + from * APART).to_le_bytes());
@@ -87,10 +89,10 @@ pub(super) fn combine(movies: [&[u8]; 3], shown: u8) -> Option<Vec<u8>> {
             }
             SYMBOL_CLASS => {
                 // A count, then a sprite and its class's name for each.
-                let count = u16_at(tag.body, 0)?.checked_add(u16::try_from(sprites.len() * 3).ok()?)?;
+                let count = u16_at(tag.body, 0)?.checked_add(u16::try_from(sprites.len() * SETS).ok()?)?;
                 let mut body = [&count.to_le_bytes(), tag.body.get(2..)?].concat();
                 for sprite in &sprites {
-                    for (from, class) in [3, 1, 2].into_iter().zip(CLASSES) {
+                    for (from, class) in [SETS as u16, 1, 2, 3].into_iter().zip(CLASSES) {
                         body.extend((sprite + from * APART).to_le_bytes());
                         body.extend(class.as_bytes());
                         body.push(0);
@@ -269,8 +271,8 @@ fn with_classes(code: &[u8], shown: u8) -> Option<Vec<u8>> {
         texts.push(String::from_utf8_lossy(code.get(start..r.at)?).into_owned());
     }
     let text = format!("{}{shown}", str::from_utf8(TEXT).ok()?);
-    let added = ["visible", "addFrameScript", "potatoRefresh", CLASSES[0], CLASSES[1], CLASSES[2], "MovieClip", "charCodeAt", &text];
-    count_to(&mut edits, from, strings, strings + 9);
+    let added = ["visible", "addFrameScript", "potatoRefresh", CLASSES[0], CLASSES[1], CLASSES[2], CLASSES[3], "MovieClip", "charCodeAt", &text];
+    count_to(&mut edits, from, strings, strings + 10);
     let bytes = added.iter().flat_map(|t| [number(t.len() as u32), t.as_bytes().to_vec()].concat()).collect();
     edits.push((r.at, r.at, bytes));
 
@@ -294,7 +296,7 @@ fn with_classes(code: &[u8], shown: u8) -> Option<Vec<u8>> {
         r.numbers(count)?;
     }
 
-    // Names: ours are public ones of the first six strings added; the last is
+    // Names: ours are public ones of the first seven strings added; the last is
     // a class beside the one the model extends.
     let from = r.at;
     let names = r.number()?;
@@ -319,10 +321,10 @@ fn with_classes(code: &[u8], shown: u8) -> Option<Vec<u8>> {
         name_texts.push(text);
         name_spaces.push(space);
     }
-    count_to(&mut edits, from, names, names + 8);
-    let mut bytes: Vec<u8> = (0..6).flat_map(|at| [vec![0x07], number(public), number(strings + at)].concat()).collect();
+    count_to(&mut edits, from, names, names + 9);
+    let mut bytes: Vec<u8> = (0..7).flat_map(|at| [vec![0x07], number(public), number(strings + at)].concat()).collect();
     let names_end = r.at;
-    let (clip, code_at) = (number(names + 6), number(names + 7));
+    let (clip, code_at) = (number(names + 7), number(names + 8));
     let [visible, in_frames, refresh] = [0, 1, 2].map(|at| number(names + at));
     let is_model = |name: usize| Some(texts.get(*name_texts.get(name)?)? == MODEL);
 
@@ -343,8 +345,8 @@ fn with_classes(code: &[u8], shown: u8) -> Option<Vec<u8>> {
             r.numbers(count)?;
         }
     }
-    count_to(&mut edits, from, methods, methods + 12);
-    edits.push((r.at, r.at, vec![0; 4 * 12]));
+    count_to(&mut edits, from, methods, methods + 4 * SETS as u32);
+    edits.push((r.at, r.at, vec![0; 4 * 4 * SETS]));
     if r.number()? != 0 {
         return None; // Metadata; the icon movie has none.
     }
@@ -368,11 +370,11 @@ fn with_classes(code: &[u8], shown: u8) -> Option<Vec<u8>> {
         }
     }
     let (model, extends, model_maker) = model?;
-    bytes.extend([vec![0x07], number(*name_spaces.get(extends as usize).filter(|&&space| space != 0)?), number(strings + 6)].concat());
-    bytes.extend([vec![0x07], number(language), number(strings + 7)].concat());
+    bytes.extend([vec![0x07], number(*name_spaces.get(extends as usize).filter(|&&space| space != 0)?), number(strings + 7)].concat());
+    bytes.extend([vec![0x07], number(language), number(strings + 8)].concat());
     edits.push((names_end, names_end, bytes));
-    count_to(&mut edits, from, classes, classes + 3);
-    let instances = (0..3).flat_map(|set| {
+    count_to(&mut edits, from, classes, classes + SETS as u32);
+    let instances = (0..SETS as u32).flat_map(|set| {
         let method = methods + set * 4;
         // Sealed, no interfaces; one trait: the refresh, a method.
         [number(names + 3 + set), clip.clone(), vec![1, 0], number(method), vec![1], refresh.clone(), vec![1, 0], number(method + 1)].concat()
@@ -386,7 +388,7 @@ fn with_classes(code: &[u8], shown: u8) -> Option<Vec<u8>> {
             model_class_maker = maker;
         }
     }
-    edits.push((r.at, r.at, (0..3).flat_map(|set| [number(methods + set * 4 + 2), vec![0]].concat()).collect()));
+    edits.push((r.at, r.at, (0..SETS as u32).flat_map(|set| [number(methods + set * 4 + 2), vec![0]].concat()).collect()));
 
     // Scripts: one for each class, like the model's.
     let from = r.at;
@@ -402,8 +404,8 @@ fn with_classes(code: &[u8], shown: u8) -> Option<Vec<u8>> {
         r.traits()?;
     }
     let (model_script, slot) = model_script?;
-    count_to(&mut edits, from, scripts, scripts + 3);
-    let ours = (0..3).flat_map(|set| {
+    count_to(&mut edits, from, scripts, scripts + SETS as u32);
+    let ours = (0..SETS as u32).flat_map(|set| {
         [number(methods + set * 4 + 3), vec![1], number(names + 3 + set), vec![4], number(slot), number(classes + set)].concat()
     });
     edits.push((r.at, r.at, ours.collect()));
@@ -459,7 +461,7 @@ fn with_classes(code: &[u8], shown: u8) -> Option<Vec<u8>> {
         out.extend([0, 0]);
     };
     let mut ours = Vec::new();
-    for set in 0..3 {
+    for set in 0..SETS as u32 {
         let method = methods + set * 4;
         let [_, _, scope, deepest] = maker;
         let (scope, deepest) = (scope + 1, deepest + 1);
@@ -473,7 +475,7 @@ fn with_classes(code: &[u8], shown: u8) -> Option<Vec<u8>> {
         put_body(&mut ours, method, [5, 1, scope, deepest], &make);
         // this.visible = "potato pictures: 0".charCodeAt(17) == the set's digit
         let refresh = [
-            &[0xD0, 0x30, 0xD0, 0x2C], &number(strings + 8)[..], &[0x24, TEXT.len() as u8, 0x46], &code_at,
+            &[0xD0, 0x30, 0xD0, 0x2C], &number(strings + 9)[..], &[0x24, TEXT.len() as u8, 0x46], &code_at,
             &[1, 0x24, b'0' + set as u8, 0xAB, 0x61], &visible, &[0x47],
         ]
         .concat();
@@ -484,7 +486,7 @@ fn with_classes(code: &[u8], shown: u8) -> Option<Vec<u8>> {
         let [stack, locals, scope, deepest] = script;
         put_body(&mut ours, method + 3, [stack, locals, scope, deepest + 1], &start);
     }
-    count_to(&mut edits, from, bodies, bodies + 12);
+    count_to(&mut edits, from, bodies, bodies + 4 * SETS as u32);
     edits.push((r.at, r.at, ours));
     if r.at != code.len() {
         return None;
@@ -564,7 +566,13 @@ mod memory {
                     written = Some(shown);
                     places.retain(|&place| write(place, shown));
                     let started = std::time::Instant::now();
-                    places = search();
+                    // With places known the picture is right already: the look for
+                    // new ones takes its time, so that no frame waits for it.
+                    let calm = !places.is_empty();
+                    match search(calm, || self.wanted.load(Ordering::SeqCst) == shown) {
+                        Some(found) => places = found,
+                        None => continue, // another device meanwhile
+                    }
                     places.retain(|&place| write(place, shown));
                     tracing::info!(
                         shown,
@@ -581,7 +589,7 @@ mod memory {
     /// Changes the digit after the text at `place`, when it is still there.
     fn write(place: usize, shown: u8) -> bool {
         let mut now = [0u8; TEXT.len() + 1];
-        if !read(place, &mut now) || !now.starts_with(TEXT) || !matches!(now[TEXT.len()], b'0'..=b'2') {
+        if !read(place, &mut now) || !now.starts_with(TEXT) || !matches!(now[TEXT.len()], b'0'..=b'3') {
             return false;
         }
         let digit = b'0' + shown;
@@ -612,7 +620,9 @@ mod memory {
     }
 
     /// Every place in the title's heaps with the text.
-    fn search() -> Vec<usize> {
+    /// None when `still` says no meanwhile. `calm`: with a pause after every few pieces.
+    fn search(calm: bool, still: impl Fn() -> bool) -> Option<Vec<usize>> {
+        let mut pieces = 0u32;
         let text = memchr::memmem::Finder::new(TEXT);
         let mut piece = vec![0u8; PIECE_BYTES];
         let mut found = Vec::new();
@@ -629,6 +639,15 @@ mod memory {
                 let mut from = at;
                 while from + TEXT.len() < end {
                     let bytes = (end - from).min(PIECE_BYTES);
+                    pieces += 1;
+                    if pieces.is_multiple_of(16) {
+                        if !still() {
+                            return None;
+                        }
+                        if calm {
+                            std::thread::sleep(Duration::from_millis(3));
+                        }
+                    }
                     let Some(part) = piece.get_mut(..bytes) else { break };
                     if read(from, part) {
                         found.extend(text.find_iter(part).map(|place| from + place));
@@ -642,7 +661,7 @@ mod memory {
             }
             at = end.max(at + 0x1000);
         }
-        found
+        Some(found)
     }
 }
 
@@ -664,19 +683,19 @@ mod tests {
     fn a_movie_cut_short_or_without_code_is_refused() {
         let movie = super::super::fixtures::icon_movie(&super::super::fixtures::known_icons());
         assert!(tags(&movie).is_some());
-        assert!(combine([&movie; 3], 1).is_none());
-        assert!(combine([&movie[..movie.len() - 3]; 3], 1).is_none());
-        assert!(combine([b"", b"", b""], 1).is_none());
+        assert!(combine([&movie; 4], 1).is_none());
+        assert!(combine([&movie[..movie.len() - 3]; 4], 1).is_none());
+        assert!(combine([b""; 4], 1).is_none());
     }
 
     /// `LARP_TEST_ICON_MOVIE` names the title's own icon movie.
     #[test]
     #[ignore = "needs the title's icon movie"]
-    fn the_titles_movie_takes_all_three_sets() {
+    fn the_titles_movie_takes_all_sets() {
         let path = std::env::var_os("LARP_TEST_ICON_MOVIE").unwrap();
         let movie = std::fs::read(&path).unwrap();
-        let all = combine([&movie; 3], 2).unwrap();
+        let all = combine([&movie; 4], 2).unwrap();
         std::fs::write(std::path::Path::new(&path).with_extension("all.gfx"), &all).unwrap();
-        assert_eq!(tags(&all).unwrap().1.len(), tags(&movie).unwrap().1.len() + 131 * 2 + 38 * 3);
+        assert_eq!(tags(&all).unwrap().1.len(), tags(&movie).unwrap().1.len() + 131 * 3 + 38 * 4);
     }
 }

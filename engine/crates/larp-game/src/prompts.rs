@@ -10,6 +10,7 @@
 //! of it is kept here. Prompts follow a change to another device
 //! ([`hook::show`]), but not rebinding, and the title's animated prompts
 //! keep their own pictures.
+//! With bound keys the right stick is the mouse and its prompts show one.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -19,13 +20,14 @@ use larp_core::pad::{
     fallback_key,
 };
 use larp_formats::gfx::{
-    self, Change, Contour, Depth, Edge, Movie, Placement, Point, ShapeBody, Sprite,
+    self, Change, Contour, Depth, Movie, Placement, Point, ShapeBody, Sprite,
 };
 
 #[cfg(windows)]
 mod font;
 #[cfg(windows)]
 pub mod hook;
+mod picture;
 mod playstation;
 #[cfg(windows)]
 mod switch;
@@ -37,6 +39,8 @@ pub enum Style {
     KeyCaps,
     /// A PlayStation pad's symbols, in the title's own button frames.
     PlayStation,
+    /// Key caps of the keys that do it at the wheel: W is the gas there, not the left mouse button.
+    WheelKeys,
 }
 
 impl Style {
@@ -52,6 +56,7 @@ impl Style {
     ) -> Result<Vec<u8>, Refusal> {
         match self {
             Self::KeyCaps => key_caps(movie, glyph),
+            Self::WheelKeys => key_caps_of(movie, glyph, WHEEL_KEYS.get().or(BOUND_KEYS.get()).map(Vec::as_slice)),
             Self::PlayStation => playstation::playstation(movie, glyph),
         }
     }
@@ -143,9 +148,6 @@ const FACE_BUTTONS: [PadControl; 4] = [PadControl::A, PadControl::B, PadControl:
 /// One icon cell: 64 pixels of 20 twips, the size of the title's own icon
 /// pictures (Series 1.0.2.1).
 const CELL_TWIPS: i32 = 1280;
-/// The cap's distance from the cell's edge and its corner radius.
-const CAP_MARGIN_TWIPS: i32 = 50;
-const CAP_RADIUS_TWIPS: i32 = 220;
 /// The label's distance from the cell's edge.
 const LABEL_MARGIN_TWIPS: i32 = 250;
 /// The tallest a row of a label is drawn: half the cell, so that a letter
@@ -251,11 +253,15 @@ pub fn use_bound_keys(keys: Vec<(PadControl, Vec<u8>)>) -> bool {
     BOUND_KEYS.set(keys).is_ok()
 }
 
-fn input_labels(controls: &[PadControl]) -> Option<Vec<&'static str>> {
-    labels_for(BOUND_KEYS.get().map(Vec::as_slice), controls)
+/// [`BOUND_KEYS`] while the player drives a car.
+static WHEEL_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
+
+/// Has the prompts at the wheel ([`Style::WheelKeys`]) show `keys`. As [`use_bound_keys`].
+pub fn use_wheel_keys(keys: Vec<(PadControl, Vec<u8>)>) -> bool {
+    WHEEL_KEYS.set(keys).is_ok()
 }
 
-/// [`input_labels`] with the bound keys given: with them, a control shows
+/// The labels of `controls`. With the bound keys given, a control shows
 /// the first of its keys that has a label; without, the stand-in pad's key.
 fn labels_for(
     bound: Option<&[(PadControl, Vec<u8>)]>,
@@ -272,30 +278,6 @@ fn labels_for(
             None => key_label(fallback_key(control)),
         })
         .collect()
-}
-
-/// The key cap: a rounded square, clockwise.
-fn cap() -> Contour {
-    let (low, high) = (CAP_MARGIN_TWIPS, CELL_TWIPS - CAP_MARGIN_TWIPS);
-    let (near, far) = (low + CAP_RADIUS_TWIPS, high - CAP_RADIUS_TWIPS);
-    let point = |x, y| Point { x, y };
-    let corner = |cx, cy, x, y| Edge::Curve {
-        control: point(cx, cy),
-        to: point(x, y),
-    };
-    Contour {
-        start: point(near, low),
-        edges: vec![
-            Edge::Line(point(far, low)),
-            corner(high, low, high, near),
-            Edge::Line(point(high, far)),
-            corner(high, high, far, high),
-            Edge::Line(point(near, high)),
-            corner(low, high, low, far),
-            Edge::Line(point(low, near)),
-            corner(low, low, near, low),
-        ],
-    }
 }
 
 /// The labels of `keys` placed in the cell, from `glyphs`: in one row, or
@@ -505,7 +487,20 @@ pub(crate) fn key_caps(
     movie: &[u8],
     glyph: &dyn Fn(char) -> Option<Glyph>,
 ) -> Result<Vec<u8>, Refusal> {
+    key_caps_of(movie, glyph, BOUND_KEYS.get().map(Vec::as_slice))
+}
+
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows hook draws key caps")
+)]
+fn key_caps_of(
+    movie: &[u8],
+    glyph: &dyn Fn(char) -> Option<Glyph>,
+    bound: Option<&[(PadControl, Vec<u8>)]>,
+) -> Result<Vec<u8>, Refusal> {
     let Icons { movie, icons } = read_icons(movie)?;
+    let input_labels = |controls: &[PadControl]| labels_for(bound, controls);
     // The font is asked for each character once.
     let mut asked = HashSet::new();
     let mut glyphs: HashMap<char, Glyph> = HashMap::new();
@@ -528,17 +523,37 @@ pub(crate) fn key_caps(
         let [back, front, rest @ ..] = shapes.as_slice() else {
             continue;
         };
-        let Some(keys) = controls(*number).and_then(input_labels) else {
+        let Some(pictured) = controls(*number) else {
             continue;
         };
-        let Some(label) = label(&keys, &glyphs).and_then(|label| gfx::shape(*front, BLACK, &label))
-        else {
+        // With bound keys the mouse is the right stick, so its prompts show a mouse.
+        let on_mouse = |control: &PadControl| {
+            use PadControl as C;
+            matches!(control, C::RightStickUp | C::RightStickDown | C::RightStickLeft | C::RightStickRight)
+        };
+        let drawn = match input_labels(pictured) {
+            // A key with a picture of its own is drawn, several as they lie on the keyboard; any
+            // other has its name on a cap.
+            Some(keys) => match keys.as_slice() {
+                &[key] => picture::picture(key),
+                keys => picture::cluster(pictured, keys, &glyphs),
+            }
+            .or_else(|| label(&keys, &glyphs).map(|text| picture::text_cap(&text))),
+            None if bound.is_some() && pictured.iter().all(on_mouse) => picture::mouse(pictured),
+            None => None,
+        };
+        let Some(drawn) = drawn else {
             continue;
         };
         // Fill style 0, as the title's own shapes have it: with the cap's
         // colour as style 1, the first screen stayed black in one run.
-        bodies.push(gfx::shape(*back, WHITE, &[cap()]).ok_or(Refusal::Unreadable)?);
-        bodies.push(label);
+        let fills: Vec<_> = drawn.front.iter().map(|(colour, parts)| (*colour, parts.as_slice())).collect();
+        let (Some(outline), Some(face)) =
+            (gfx::shape(*back, BLACK, &drawn.back), gfx::shape_fills(*front, &fills))
+        else {
+            continue;
+        };
+        bodies.extend([outline, face]);
         for &shape in rest {
             bodies.push(gfx::shape(shape, BLACK, &[]).ok_or(Refusal::Unreadable)?);
         }
@@ -696,14 +711,14 @@ mod tests {
         DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, icon_movie, known_icons, mask, parts, picture,
         place, tag,
     };
-    use super::{Glyph, ICONS, Refusal, controls, icon_number, input_labels, key_caps, key_label, label};
+    use super::{Glyph, ICONS, Refusal, CELL_TWIPS, controls, icon_number, key_caps, key_caps_of, key_label, label, labels_for, picture, WHITE};
 
     #[test]
     fn look_prompts_match_the_stock_controls() {
         use PadControl as C;
         let move_right_stick = [C::RightStickUp, C::RightStickLeft];
-        assert_eq!(input_labels(&move_right_stick), Some(vec!["I", "J"]));
-        assert_eq!(input_labels(&[C::RightStick]), Some(vec!["H"]));
+        assert_eq!(labels_for(None, &move_right_stick), Some(vec!["I", "J"]));
+        assert_eq!(labels_for(None, &[C::RightStick]), Some(vec!["H"]));
     }
 
     /// A square half an em wide on the baseline, clockwise with y up.
@@ -763,7 +778,6 @@ mod tests {
         &body[9..17]
     }
 
-    const WHITE_FILL: [u8; 8] = [1, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0x10];
     const BLACK_FILL: [u8; 8] = [1, 0, 0, 0, 0, 0xFF, 0, 0x10];
 
     /// Checks that the shapes `redrawn` names were drawn anew and every
@@ -775,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn every_known_icon_becomes_a_white_cap_under_a_black_label() {
+    fn every_known_icon_becomes_a_white_picture_in_a_black_outline() {
         let mut icons = known_icons();
         // An icon whose number is not a gamepad control keeps its picture.
         icons.push((3, vec![1, 2]));
@@ -793,8 +807,8 @@ mod tests {
             .concat();
             match (id < 100, id % 100) {
                 (true, _) => assert_eq!(body, picture(id), "{id}"),
-                (false, 0) => assert_eq!(fill(body), WHITE_FILL, "{id}"),
-                (false, 1) => assert_eq!(fill(body), BLACK_FILL, "{id}"),
+                (false, 0) => assert_eq!(fill(body), BLACK_FILL, "{id}"),
+                (false, 1) => assert_eq!(body[11..15], WHITE, "{id}"),
                 (false, _) => assert_eq!(body, empty, "{id}"),
             }
         }
@@ -862,12 +876,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_movie_where_no_icon_can_be_drawn_is_left_alone() {
-        assert_eq!(
-            key_caps(&icon_movie(&known_icons()), &|_| None),
-            Err(Refusal::NothingDrawn)
-        );
+    /// The icons drawn without any letter: the direction pad's arrow keys, Enter and Backspace.
+    fn has_a_picture(number: u32) -> bool {
+        matches!(number, 4..=11 | 30 | 31)
     }
 
     #[test]
@@ -951,8 +962,8 @@ mod tests {
 
         for (id, body) in shape_bodies(&redrawn) {
             match id % 100 {
-                2 => assert_eq!(fill(body), WHITE_FILL, "{id}"),
-                1 => assert_eq!(fill(body), BLACK_FILL, "{id}"),
+                2 => assert_eq!(fill(body), BLACK_FILL, "{id}"),
+                1 => assert_eq!(body[11..15], WHITE, "{id}"),
                 _ => assert_eq!(body.len(), 13, "{id}"),
             }
         }
@@ -990,38 +1001,13 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_whose_key_has_no_glyph_keeps_its_picture() {
-        let no_arrows = |character: char| {
-            if ('\u{2190}'..='\u{2193}').contains(&character) {
-                None
-            } else {
-                square(character)
-            }
-        };
-
-        let redrawn = key_caps(&icon_movie(&known_icons()), &no_arrows).unwrap();
-
-        // Icons 4 to 11 are the direction pad's, on the arrow keys.
-        redrawn_only(&redrawn, |id| !(4..=11).contains(&(id / 100)));
+    fn an_icon_whose_key_has_neither_picture_nor_glyph_keeps_its_own() {
+        let redrawn = key_caps(&icon_movie(&known_icons()), &|_| None).unwrap();
+        redrawn_only(&redrawn, |id| has_a_picture(u32::from(id / 100)));
     }
 
     #[test]
     fn the_enter_key_labels_the_a_button_and_backspace_the_b_button() {
-        let only = |wanted: char| {
-            move |character: char| {
-                if character == wanted {
-                    square(character)
-                } else {
-                    None
-                }
-            }
-        };
-
-        let enter = key_caps(&icon_movie(&known_icons()), &only('\u{21B5}')).unwrap();
-        let backspace = key_caps(&icon_movie(&known_icons()), &only('\u{232B}')).unwrap();
-
-        redrawn_only(&enter, |id| id / 100 == 30);
-        redrawn_only(&backspace, |id| id / 100 == 31);
         assert_eq!(key_label(VK_RETURN), Some("\u{21B5}"));
         assert_eq!(key_label(VK_BACK), Some("\u{232B}"));
         assert_eq!(controls(30), Some(&[PadControl::A][..]));
@@ -1051,6 +1037,24 @@ mod tests {
         assert_eq!(key_label(b'Q'), Some("Q"));
         assert_eq!(key_label(0x70), Some("F1"));
         assert_eq!(key_label(0xFF), None);
+    }
+
+    #[test]
+    fn the_right_sticks_prompts_become_a_mouse_when_the_mouse_moves_it() {
+        let movie = icon_movie(&known_icons());
+        let bound = [(PadControl::A, vec![0x20u8])];
+        let with = key_caps_of(&movie, &square, Some(&bound)).unwrap();
+        let without = key_caps_of(&movie, &square, Some(&[])).unwrap();
+        assert_ne!(with, movie);
+        assert_ne!(without, movie, "the mouse needs no key");
+        let inside = 0..=CELL_TWIPS;
+        for directions in ICONS.iter().filter(|(n, _)| matches!(n, 21..=24 | 26..=29 | 59)) {
+            let drawn = picture::mouse(directions.1).unwrap();
+            assert_eq!(drawn.front[1].1.len(), directions.1.len());
+            for point in drawn.back.iter().chain(drawn.front.iter().flat_map(|(_, parts)| parts)).flat_map(Contour::points) {
+                assert!(inside.contains(&point.x) && inside.contains(&point.y), "{point:?}");
+            }
+        }
     }
 
     #[test]

@@ -3153,7 +3153,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
             // A copy/upload/view thread can discover the removal before a
             // submitting thread does. Collect DRED here too, or that first
             // failure loses the fault address and command-list breadcrumbs.
-            if dred_on() && !has_dred_report(&text) {
+            if !has_dred_report(&text) {
                 text.push_str(&host.removal_data(&[]));
             }
             log_removal_context();
@@ -4008,6 +4008,16 @@ fn create() -> windows::core::Result<Host> {
                 tracing::warn!("device-removed data asked (LARP_D3D12_DRED) but this D3D12 gave no settings for it");
             }
         }
+        // (Potato: what the card reached for when it faulted, in every player's log.)
+        else if larp_core::switch::on("LARP_FAULT_ADDRESS") {
+            let mut dred: Option<ID3D12DeviceRemovedExtendedDataSettings> = None;
+            if D3D12GetDebugInterface(&mut dred).is_ok()
+                && let Some(dred) = dred
+            {
+                dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                tracing::info!("fault address on (LARP_FAULT_ADDRESS)");
+            }
+        }
         // Streamline, only on explicit opt-in (`LARP_FG_BACKEND=streamline`):
         // loaded before the device. Unset, nothing of it is loaded or run.
         // Skipped when Intel XeSS FG owns the swap chain.
@@ -4232,12 +4242,62 @@ fn the_card_line_names_the_card_its_driver_and_its_memory() {
     );
 }
 
-/// Selects the first high-performance hardware D3D12 adapter that supports
+/// How well an adapter suits the title, the higher the better: one with mesh shaders, which the title cannot do
+/// without, then a card of its own before graphics that share the processor's memory. (Potato)
+fn adapter_rank(mesh_shaders: bool, shares_memory: bool) -> u32 {
+    u32::from(mesh_shaders) * 2 + u32::from(!shares_memory)
+}
+
+#[cfg(test)]
+#[test]
+fn a_card_that_runs_the_title_comes_before_built_in_graphics() {
+    let [rtx, new_built_in, old_card, old_built_in] =
+        [(true, false), (true, true), (false, false), (false, true)].map(|(m, s)| adapter_rank(m, s));
+    assert!(rtx > new_built_in && new_built_in > old_card && old_card > old_built_in);
+    assert_eq!(rtx, BEST_RANK);
+    assert!(CHOSEN_RANK > rtx);
+    let luid = windows::Win32::Foundation::LUID { LowPart: 0xffff_0001, HighPart: 2 };
+    assert_eq!(luid_number(luid), 0x2_ffff_0001);
+}
+
+/// What [`adapter_rank`] gives at most: nothing better can follow.
+const BEST_RANK: u32 = 3;
+
+/// Whether the device's memory is the processor's (`D3D12_FEATURE_DATA_ARCHITECTURE.UMA`).
+fn shares_memory(device: &ID3D12Device) -> bool {
+    use windows::Win32::Graphics::Direct3D12::{D3D12_FEATURE_ARCHITECTURE, D3D12_FEATURE_DATA_ARCHITECTURE};
+    let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE::default();
+    // SAFETY: a plain query into a struct of its size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, (&raw mut arch).cast(), size_of_val(&arch) as u32)
+    };
+    asked.is_ok() && arch.UMA.as_bool()
+}
+
+/// The card the player chose in the launcher (`LARP_CARD`: its LUID as one number, which Windows gives anew at
+/// each of its starts). Unset or not to be read: the best card is taken. (Potato)
+pub(crate) fn chosen_card() -> Option<i64> {
+    static CARD: std::sync::LazyLock<Option<i64>> =
+        std::sync::LazyLock::new(|| std::env::var("LARP_CARD").ok().and_then(|v| v.trim().parse().ok()));
+    *CARD
+}
+
+/// A LUID as one number, as the launcher writes it.
+pub(crate) fn luid_number(luid: windows::Win32::Foundation::LUID) -> i64 {
+    (i64::from(luid.HighPart) << 32) | i64::from(luid.LowPart)
+}
+
+/// The rank of the card the player chose: above every other.
+const CHOSEN_RANK: u32 = BEST_RANK + 1;
+
+/// Selects the best hardware D3D12 adapter ([`adapter_rank`]; of equals the
+/// first in Windows' high-performance order) that supports
 /// enhanced barriers (`#852`), so hybrid-GPU laptops do not stall on an iGPU
 /// that lacks `D3D12_OPTIONS12.EnhancedBarriersSupported`. Falls back to the
 /// default adapter if `IDXGIFactory6` enumeration yields none.
 unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
     let mut last_err: Option<windows::core::Error> = None;
+    let mut best: Option<(u32, ID3D12Device, String, u32, usize)> = None;
     if let Ok(factory) = unsafe { CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) } {
         let mut idx = 0u32;
         while let Ok(adapter) = unsafe {
@@ -4265,19 +4325,16 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
             match created {
                 Ok(dev) => match enhanced_barriers(&dev) {
                     Ok(()) => {
-                        if let Some(ref d) = desc {
-                            crate::mfg::set_device_adapter(d.AdapterLuid);
-                        } else {
-                            // SAFETY: live D3D12 device.
-                            crate::mfg::set_device_adapter(unsafe { dev.GetAdapterLuid() });
+                        let mut rank = adapter_rank(mesh_shaders_supported(&dev) == Some(true), shares_memory(&dev));
+                        if chosen_card().is_some() && desc.as_ref().map(|d| luid_number(d.AdapterLuid)) == chosen_card() {
+                            rank = CHOSEN_RANK;
                         }
-                        tracing::info!(
-                            adapter = %name,
-                            vendor = format_args!("{vendor:#06x}"),
-                            vram_mb,
-                            "host device: selected high-performance adapter"
-                        );
-                        return Ok(dev);
+                        if best.as_ref().is_none_or(|b| rank > b.0) {
+                            best = Some((rank, dev, name, vendor, vram_mb));
+                        }
+                        if rank == CHOSEN_RANK || rank == BEST_RANK && chosen_card().is_none() {
+                            break;
+                        }
                     }
                     Err(e) => {
                         tracing::info!(
@@ -4302,6 +4359,20 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
                 }
             }
         }
+    }
+    if let Some((rank, dev, name, vendor, vram_mb)) = best {
+        if chosen_card().is_some() {
+            tracing::info!(found = rank == CHOSEN_RANK, "host device: the player chose a card in the launcher");
+        }
+        // SAFETY: live D3D12 device.
+        crate::mfg::set_device_adapter(unsafe { dev.GetAdapterLuid() });
+        tracing::info!(
+            adapter = %name,
+            vendor = format_args!("{vendor:#06x}"),
+            vram_mb,
+            "host device: selected high-performance adapter"
+        );
+        return Ok(dev);
     }
     let mut device: Option<ID3D12Device> = None;
     unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) }.map_err(|e| last_err.clone().unwrap_or(e))?;
@@ -19743,22 +19814,43 @@ impl Host {
             }
             let mut xefg_lease = None;
             let mut xefg_hudless = None;
+            let mut base_drawn = false;
             if xefg {
                 let hudless_copy = crate::hudless::presented(&shown.texture);
+                // The interface is found as the difference between the finished picture and this one: both must have
+                // gone through the same filters and size. So the scene without the interface is laid into the back
+                // buffer the way the finished picture is and tagged there (Intel's swap chain copies it at once).
                 let hudless_tag = if let Some(ref h) = hudless_copy {
-                    Some((&h.texture, D3D12_RESOURCE_STATE_COPY_DEST))
-                } else if !over.is_empty() {
-                    let hudless_state = if whole {
-                        D3D12_RESOURCE_STATE_COPY_SOURCE
+                    if whole {
+                        Some((&h.texture, D3D12_RESOURCE_STATE_COPY_DEST))
                     } else {
-                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
-                            | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-                    };
-                    Some((texture, hudless_state))
+                        list.ResourceBarrier(&[transition(
+                            &h.texture,
+                            D3D12_RESOURCE_STATE_COPY_DEST,
+                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                        )]);
+                        to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                        crate::planes::record(self, list, &back, [width, height], format, &h.texture, format, false);
+                        list.ResourceBarrier(&[transition(
+                            &h.texture,
+                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                            D3D12_RESOURCE_STATE_COPY_DEST,
+                        )]);
+                        to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                        Some((&back, D3D12_RESOURCE_STATE_COPY_SOURCE))
+                    }
+                } else if !over.is_empty() {
+                    if !whole {
+                        to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                        crate::planes::record(self, list, &back, [width, height], format, texture, format, false);
+                        base_drawn = true;
+                    }
+                    to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    Some((&back, D3D12_RESOURCE_STATE_COPY_SOURCE))
                 } else {
                     None
                 };
-                if let Some((inputs, lease)) = crate::xefg::tag(list, hudless_tag, [own.0, own.1]) {
+                if let Some((inputs, lease)) = crate::xefg::tag(list, hudless_tag, [width, height]) {
                     copy.hold(Box::new(inputs));
                     xefg_lease = Some(lease);
                     if let Some(h) = hudless_copy {
@@ -19768,8 +19860,10 @@ impl Host {
                 }
             }
             if drawn {
-                to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-                if !whole {
+                if state != D3D12_RESOURCE_STATE_RENDER_TARGET {
+                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                }
+                if !whole && !base_drawn {
                     crate::planes::record(self, list, &back, [width, height], format, texture, format, false);
                 }
                 for plane in &over {

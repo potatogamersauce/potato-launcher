@@ -19,3 +19,9 @@ pub use policy::{PolicyError, ensure_outside_repo};
 
 /// Native ultrawide output selected and verified by the runner before GPU startup.
 pub static NATIVE_OUTPUT: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+
+/// Whether a size is one of the title's own display modes. Any other one, 16:10 or ultrawide, needs
+/// its mode replaced ([`NATIVE_OUTPUT`]).
+pub fn title_mode(size: (u32, u32)) -> bool {
+    matches!(size, (3840, 2160) | (2560, 1440) | (1920, 1080) | (1664, 936) | (1280, 720))
+}

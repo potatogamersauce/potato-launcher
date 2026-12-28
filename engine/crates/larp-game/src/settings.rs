@@ -76,6 +76,8 @@ pub enum Target {
     LightGlow,
     /// The soft blur of what is far away (`larp_gpu::farblur`): 0 off to 3 strong.
     DistanceBlur,
+    /// The haze over what is far away (`larp_gpu::farblur`): 0 off to 3 strong.
+    DistanceHaze,
     /// Live Depth of Field toggle (`larp_gpu::dof`): 0 off, 1 on.
     DepthOfField,
     /// Built-in Game Filter preset (`larp_gpu::planes`): 0 off, 1..=7 curated film presets.
@@ -120,9 +122,10 @@ impl Target {
             Target::FirstPerson => Some("off"),
             Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
             Target::ScreenEffect(_) | Target::DepthOfField | Target::RainFix => Some("on"),
-            Target::ColorFilter | Target::FilterSharpen | Target::RayReconstruction | Target::DistanceBlur => Some("off"),
+            Target::FilterSharpen | Target::RayReconstruction | Target::DistanceBlur | Target::DistanceHaze => Some("off"),
             Target::RayReconstructionPreset => Some("F"),
             Target::FilterStrength => Some("100%"),
+            Target::ColorFilter => Some("off"),
             Target::FilterVibrance | Target::FilterContrast => Some("0%"),
             Target::LightGlow => Some("35%"),
         }
@@ -152,6 +155,7 @@ impl Target {
             | Target::ScreenEffect(_)
             | Target::LightGlow
             | Target::DistanceBlur
+            | Target::DistanceHaze
             | Target::DepthOfField
             | Target::ColorFilter
             | Target::FilterStrength
@@ -318,7 +322,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "color_filter",
         page: Page::Picture,
         label: "Game filter",
-        about: "Built-in cinematic color filter on the scene plane (< 0.2 ms, HUD untouched, SDR & HDR10 safe).",
+        about: "A color look for the 3D picture; menus stay as they are. Off unless you pick one. OLED: deep blacks and full colors.",
         target: Target::ColorFilter,
         choices: &[
             c("Off", 0.0),
@@ -329,6 +333,7 @@ pub const SETTINGS: &[Setting] = &[
             c("Clean", 5.0),
             c("Neon", 6.0),
             c("Gold", 7.0),
+            c("OLED", 8.0),
         ],
         when: When::Now,
         env: Some("LARP_COLOR_FILTER"),
@@ -434,12 +439,27 @@ pub const SETTINGS: &[Setting] = &[
         // buffers again for a changed size.
         target: Target::OutputSize { width_at: 0x654, height_at: 0x658 },
         choices: &[
-            c("3840x2160", size(3840, 2160)),
+            c("5120x2880", size(5120, 2880)),
+            c("5120x2160", size(5120, 2160)),
             c("5120x1440", size(5120, 1440)),
+            c("3840x2400", size(3840, 2400)),
+            c("3840x2160", size(3840, 2160)),
+            c("3840x1600", size(3840, 1600)),
             c("3440x1440", size(3440, 1440)),
+            c("3200x1800", size(3200, 1800)),
+            c("2880x1800", size(2880, 1800)),
+            c("2560x1600", size(2560, 1600)),
             c("2560x1440", size(2560, 1440)),
+            c("2560x1080", size(2560, 1080)),
+            c("2048x1152", size(2048, 1152)),
+            c("1920x1200", size(1920, 1200)),
             c("1920x1080", size(1920, 1080)),
+            c("1680x1050", size(1680, 1050)),
             c("1664x936", size(1664, 936)),
+            c("1600x900", size(1600, 900)),
+            c("1440x900", size(1440, 900)),
+            c("1366x768", size(1366, 768)),
+            c("1280x800", size(1280, 800)),
             c("1280x720", size(1280, 720)),
         ],
         when: When::Start("the title makes its window and back buffers at this size once, at start"),
@@ -454,7 +474,7 @@ pub const SETTINGS: &[Setting] = &[
         // target interval and the game timer's least step from it at
         // every apply.
         target: field(0x660, Kind::U32),
-        choices: &[c("30", 30.0), c("40", 40.0), c("60", 60.0)],
+        choices: &[c("30", 30.0), c("40", 40.0), c("45", 45.0), c("50", 50.0), c("60", 60.0), c("72", 72.0), c("75", 75.0), c("90", 90.0), c("100", 100.0), c("120", 120.0), c("144", 144.0), c("165", 165.0), c("180", 180.0), c("240", 240.0), c("360", 360.0), c("uncapped", 1000.0)],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
     },
@@ -711,12 +731,22 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "distance_blur",
         page: Page::Picture,
-        label: "Distance blur",
-        about: "Softens trees, signs and houses far away, like a camera does, so they look clean instead of grainy. People and cars near you stay sharp. Takes effect immediately.",
+        label: "Distance blur (experimental)",
+        about: "Experimental, off unless you pick it. Softens trees, signs and houses far away, like a camera does, so they look clean instead of grainy. People and cars near you stay sharp. Takes effect immediately.",
         target: Target::DistanceBlur,
         choices: &[c("off", 0.0), c("light", 1.0), c("medium", 2.0), c("strong", 3.0)],
         when: When::Now,
         env: Some("LARP_DISTANCE_BLUR"),
+    },
+    Setting {
+        key: "distance_haze",
+        page: Page::Picture,
+        label: "Distance haze (experimental)",
+        about: "Experimental, off unless you pick it. A thin haze over what is far away, so flat or missing textures there do not stand out. Near things stay clear. Takes effect immediately.",
+        target: Target::DistanceHaze,
+        choices: &[c("off", 0.0), c("light", 1.0), c("medium", 2.0), c("strong", 3.0)],
+        when: When::Now,
+        env: Some("LARP_DISTANCE_HAZE"),
     },
     Setting {
         key: "vignette",
@@ -869,7 +899,7 @@ pub const SETTINGS: &[Setting] = &[
     untested("texture_distance_far_3", "Texture distance, far 3", "Texture detail distance scale, far models, level 3.", 0x554, Kind::F32, &[c("4", 4.0), c("8", 8.0), c("12", 12.0), c("16", 16.0), c("24", 24.0), c("32", 32.0), c("64", 64.0)], When::Now),
     untested("texture_distance_far_4", "Texture distance, far 4", "Texture detail distance scale, far models, level 4.", 0x558, Kind::F32, &[c("8", 8.0), c("16", 16.0), c("24", 24.0), c("32", 32.0), c("48", 48.0), c("64", 64.0), c("128", 128.0)], When::Now),
     untested("small_cull_threshold", "Small object cull size", "Size under which small objects are not drawn.", 0x55c, Kind::F32, &[c("0", 0.0), c("0.5", 0.5), c("1", 1.0), c("2", 2.0), c("4", 4.0)], When::Now),
-    untested("texture_upgrades_a_frame", "Texture upgrades a frame", "Texture detail upgrades the streamer makes a frame at most.", 0x560, Kind::I32, &[c("1", 1.0), c("2", 2.0), c("5", 5.0), c("10", 10.0), c("20", 20.0), c("40", 40.0)], When::Now),
+    untested("texture_upgrades_a_frame", "Texture upgrades a frame", "Texture detail upgrades the streamer makes a frame at most.", 0x560, Kind::I32, &[c("1", 1.0), c("2", 2.0), c("5", 5.0), c("10", 10.0), c("20", 20.0), c("40", 40.0), c("80", 80.0), c("160", 160.0)], When::Now),
     untested("texture_streaming_quality", "Texture streaming quality", "Quality of texture streaming.", 0x564, Kind::I32, QUALITY, When::Now),
     untested("lens_flares_screen_res_div_exponent", "Lens flare resolution shift", "Resolution of lens flares, as a power-of-two division of the screen.", 0x568, Kind::I32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0)], When::Now),
     untested("people_texture_limit", "People texture limit", "Highest texture quality of people.", 0x57c, Kind::I32, QUALITY, When::Now),
@@ -886,8 +916,8 @@ pub const SETTINGS: &[Setting] = &[
     untested("shadow_particle_shadows", "Particle shadows", "Shadows of particles.", 0x5a9, Kind::Bool, SWITCH, When::Now),
     untested("shadow_soft_shadows", "Soft shadows", "Soft shadows.", 0x5ac, Kind::I32, QUALITY, When::Reset),
     untested("sharpen_intensity", "Sharpening strength (adv.)", "A second sharpening strength, of the advanced part; no reader of it was found.", 0x5b4, Kind::F32, &[c("0", 0.0), c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0), c("1.25", 1.25), c("1.5", 1.5), c("2", 2.0)], When::Now),
-    untested("ssro_sample_count", "Screen-space samples", "Samples of the screen-space reflection and occlusion.", 0x5b8, Kind::I32, &[c("1", 1.0), c("2", 2.0), c("4", 4.0), c("8", 8.0)], When::Now),
-    untested("transfer_queues_enabled", "Transfer queues", "Lets the title use its transfer queues.", 0x5c4, Kind::Bool, SWITCH, When::Now),
+    untested("ssro_sample_count", "Screen-space samples", "Samples of the screen-space reflection and occlusion.", 0x5b8, Kind::I32, &[c("2", 2.0), c("4", 4.0), c("8", 8.0)], When::Start("1 stopped the game when it was set during play")),
+    untested("transfer_queues_enabled", "Transfer queues", "Lets the title use its transfer queues.", 0x5c4, Kind::Bool, SWITCH, When::Start("how the card is given its work is set up once")),
     untested("tree_quality", "Tree quality", "Quality of trees.", 0x5c8, Kind::I32, QUALITY, When::Now),
     untested("tree_tessellation_enabled", "Tree tessellation", "Tessellation of trees.", 0x5cc, Kind::Bool, SWITCH, When::Now),
     untested("imposter_quality", "Imposter quality", "Quality of imposters (flat stand-ins for distant objects).", 0x5d0, Kind::I32, QUALITY, When::Now),

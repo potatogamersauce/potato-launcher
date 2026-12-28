@@ -199,3 +199,75 @@ else; the unchanged originals are beside them. Their licences are in `licences/`
 - 2026-12-27, look, `farblur.rs` (new), settings: "Distance blur" softens what is far away (`LARP_DISTANCE_BLUR`, 0 to 3).
 - 2026-12-27, settings, `guard.rs`, `settings.rs`, `settings/menu.rs`, `apps/larp/src/hooks.rs`: the heavy scene guard leaves the
   options the player chose by hand alone (`LARP_OWN_CHOICES`, a list of option names, and what is changed in the menu).
+- 2026-12-27, look, `sharpen.rs`: NVIDIA Image Scaling takes lone dark and bright dots of DLSS's picture away and never goes past
+  a pixel's neighbourhood, still or moving (`LARP_DESPECKLE`, 0 to 100). They were what looked like grain.
+- 2026-12-27, controls, `scriptstick.rs`, `gameinput/mouse.rs`: move keys pressed together are a stick in the corner, and the mouse is the
+  right stick while a minigame's script reads it.
+- 2026-12-27, button pictures, `prompts.rs`, `prompts/switch.rs`, `apps/larp/src/run.rs`: the game starts with key pictures unless the last
+  one ended on a controller that is still there; a fourth set names the keys at the wheel; right stick prompts show a mouse. The look for
+  new pictures in memory pauses between pieces.
+- 2026-12-27, light without rays, `roomlight.rs` (new), `draw.rs`: with `LARP_RT_OFF=1` only, the sky's light no longer fills rooms: the
+  screen probes' light, the air and missed reflections are held to what is seen around them, and a soft bounced light is added
+  (`LARP_ROOM_LIGHT`). After AURA (nogueiraaaabb/aura), Larp-Fall (Fall3D2/Larp-Fall) and Victory's `ambient.rs`; GPL-3.0.
+- 2026-12-27, look, `farblur.rs`: "Distance haze", a thin haze over what is far away (`LARP_DISTANCE_HAZE`, 0 to 3).
+- 2026-12-27, performance panel, `overlay/perf.rs`, `overlay/panels_paint.rs`, `overlay/sensors.rs` (new), `cardmem.rs`: card memory by
+  what uses it, ray tracing included, temperature, clock and power, and a badge that follows the frame generation in use, ANR too.
+- 2026-12-27, sizes, `hud_layout.rs`, `planes.rs`, `larp-core`, settings: 16:10 and more sizes, the interface kept at 16:9 in the middle.
+- 2026-12-27, frame generation, `xefg.rs`: XeSS can be switched off while playing.
+- 2026-12-27, controller, `haptics.rs`, settings: "DualSense speaker" also plays the `PadHaptics` submix on the pad's speaker, without the
+  rumble (`LARP_DS_SPEAKER`, 0 to 100, off by default).
+- 2026-12-27, card choice, `host.rs`: a card with mesh shaders comes first, then one of its own before graphics built into the processor.
+- 2026-12-27, driver resets, `residency.rs`: a resting shadow map copy that finds no room in the card's memory is asked for again until
+  it is there; `host.rs`: `LARP_FAULT_ADDRESS` names what the card reached for; `livequads.rs` (new), `nvapi.rs`: `LARP_NO_LIVE_QUADS`
+  for AMD, after larp's builds for AMD.
+- 2026-12-27, missions, `rainfix.rs`, `guard.rs`, `larp-game/src/hooks.rs`: the byte taken for "a cutscene plays" stays set through
+  whole missions, so the heavy scene guard was off and distances and crowd were whole in all of them. A cutscene is now that byte and
+  another camera than the player's drawing the picture.
+- 2026-12-27, trees, `guard.rs`, `settings.rs`: the heavy scene guard no longer shortens `object_detail_distance` (0.5 became 0.25, and a
+  palm at the roadside was still dissolving from its far stand-in into the tree), and hides no things above 2 pixels.
+- 2026-12-28, controls, `vehicle.rs`: a wheelchair, told by the title's own tag,
+  has the controls of walking: aim and shoot, not gas and brake. As in VODKA and
+  Vodka Continued (GPL-3.0).
+- 2026-12-28, controls, `minigame.rs` (new), `mouse.rs`: minigames are told from
+  the title's own table of controls; the mouse is the right stick there, the move
+  keys the left one, and the safe drill's triggers follow how long a mouse button
+  is held (`LARP_MOUSE_STICK=0`: as before). The table's layout and the drill's
+  marks are from Vodka Continued (GPL-3.0).
+- 2026-12-28, controls, `vehicle.rs`: with the keyboard and mouse in hand the camera
+  no longer turns back behind a vehicle by itself; with a controller it does as
+  before. Told by the device used last. Aircraft keep the game's camera.
+- 2026-12-28, look, `guard.rs`: the heavy scene guard no longer brings grass and small
+  things nearer, and people and cars keep their models to at least seven tenths of their
+  distance (a third before). A card that always plays below the floor stood at the last
+  step for hours, and all of it came up right before the car. `LARP_GUARD_NEAR=1`: as before.
+- 2026-12-28, look, `farblur.rs`: no more dark blocks that flicker at skylines, wires and
+  tree tops: how far a pixel is comes from a smooth mean of the small depth picture around
+  it, not from single depths that move every frame. All three levels of the blur are lighter.
+- 2026-12-28, look, `planes.rs`, `hdr.rs`: a new game filter "OLED", deep darks and full
+  colours. It is what is used when none is chosen, but not on a screen that runs in HDR.
+- 2026-12-28, look, `prompts/picture.rs` (new), `prompts.rs`, `gfx.rs`: prompts
+  show a mouse with the button to press lit or arrows to move it, signs for Space,
+  Shift, Enter and Backspace, and direction keys as they lie on the keyboard. From
+  Vodka Continued (GPL-3.0; drawings by @xafters, @Lucas_M54 and PengVIn).
+- 2026-12-28, textures, `pager.rs`: the memory for streamed textures rises faster
+  (128 MB a step, was 32) when a new scene does not fit.
+- 2026-12-28, XeSS frame generation, `xefg.rs`, `host.rs`: Intel's swap chain is
+  told to keep the interface out of the generated pictures (it ignored the
+  picture without it before), and that picture goes through the same filters as
+  the finished one (`LARP_XEFG_UI_MODE=none`: as before).
+- 2026-12-28, look, `planes.rs`, `settings/look.rs`: no game filter unless one is chosen ("OLED" too); the
+  others are stronger, "Noir" is black and white. Far blur and haze are off unless chosen.
+- 2026-12-28, frame rate, `frame.rs`, `settings/menu.rs`, larp-game `settings.rs`: caps from 30 to 360 and none.
+  A cutscene's own slower pace is kept. The rule is from vodka-continued (GPL-3.0).
+- 2026-12-28, stability, `residency.rs`: a depth twin that wakes is not taken off the card first
+  (AMER 6.1.4 left the same step out). `LARP_TWIN_WAKE_EVICT=1`: as before.
+- 2026-12-28, sound, `firstperson.rs`, `haptics.rs`: the mix dips for about a second after first person is
+  left, over the splash of water the title plays there. `LARP_SPLASH_MS=0`: as before. The DualSense speaker
+  is at 50 % by default.
+- 2026-12-28, window, `lifecycle.rs`: the window opens in the middle of the main screen.
+- 2026-12-28, controls, `mouse.rs`, `script.rs`: the key for the horn is named after its nitro too.
+- 2026-12-28, streets, `guard.rs`: the heavy scene guard no longer takes people and cars away below its frame
+  rate; the streets are as full as the two density settings say. `LARP_GUARD_STREETS=1`: as before.
+- 2026-12-28, start screen: a new picture, the Potato hero over the city (`assets/dusk-1040x448.rgb`).
+- 2026-12-28, graphics card, `host.rs`, `slfg.rs`: `LARP_CARD=<LUID>` runs the game on the card the player chose in the
+  launcher. Unset, or when that card is gone: the best card, as before.

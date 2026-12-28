@@ -5,6 +5,7 @@
 
 use super::pen::{self, Canvas, Face, Fill, Rgb, ink};
 use super::panels::{self, Part};
+use super::sensors::Reading;
 
 /// What the small panel shows.
 #[derive(Clone, Default)]
@@ -36,6 +37,54 @@ pub(super) struct Full {
     pub(super) shaders: u64,
     pub(super) shaders_left: u64,
     pub(super) machine: Vec<String>,
+    /// The generator and frames shown that the settings ask for and only the next run has.
+    pub(super) later: Option<(&'static str, u32)>,
+    /// Who upscales (none: nobody but the title), from which size to which.
+    pub(super) sizes: Option<(Option<&'static str>, (u32, u32), (u32, u32))>,
+    pub(super) sensors: Reading,
+}
+
+/// A row's label and value, and whether the value is a warning.
+type Row = (String, String, bool);
+
+/// The upscaler with its sizes, or the size alone.
+fn picture_row(s: &Full) -> Option<Row> {
+    let (by, from, to) = s.sizes?;
+    let size = |(w, h): (u32, u32)| format!("{w}×{h}");
+    Some(match by {
+        Some(by) => (format!("{} {by}", t("perf.upscaler")), format!("{}  →  {}", size(from), size(to)), false),
+        None => (t("perf.resolution").to_owned(), size(to), false),
+    })
+}
+
+/// How busy the card is, how hot and how fast; what it does not tell has no row.
+fn card_rows(s: &Full) -> Vec<Row> {
+    let r = s.sensors;
+    let mut rows = vec![(t("perf.card_work").to_owned(), s.busy.map_or_else(|| "–".to_owned(), |b| format!("{b:.0} %")), false)];
+    if let Some(heat) = r.heat {
+        let value = if r.hot { format!("{heat} °C  ·  {}", t("perf.card_hot")) } else { format!("{heat} °C") };
+        rows.push((t("perf.card_heat").to_owned(), value, r.hot));
+    }
+    let speed: Vec<String> =
+        [r.clock.map(|v| format!("{v} MHz")), r.watts.map(|v| format!("{v:.0} W"))].into_iter().flatten().collect();
+    if !speed.is_empty() {
+        rows.push((t("perf.card_speed").to_owned(), speed.join("  ·  "), false));
+    }
+    rows
+}
+
+/// The processor's work, the PC's memory and the game's part of it.
+fn pc_rows(s: &Full) -> Vec<Row> {
+    let r = s.sensors;
+    let mut rows: Vec<Row> = Vec::new();
+    if let Some(cpu) = r.cpu {
+        rows.push((t("perf.processor").to_owned(), format!("{cpu:.0} %"), false));
+    }
+    if let Some((used, all)) = r.ram {
+        rows.push((t("perf.pc_memory").to_owned(), format!("{} / {}", gb(used), gb(all)), used as f64 > 0.95 * all as f64));
+    }
+    rows.push((t("perf.pc_memory_game").to_owned(), gb(s.memory), false));
+    rows
 }
 
 type Picture = (u32, u32, Vec<[u8; 4]>);
@@ -67,6 +116,7 @@ pub(super) fn small(s: &Small, height: u32) -> Picture {
     let detail = panels::shows(Part::SmallDetail);
     let mut cells: Vec<(String, &str)> = Vec::new();
     if made {
+        cells.push((format!("{}x", s.each), s.made_by));
         cells.push((number(s.fps), "GAME"));
     }
     if detail {
@@ -116,21 +166,32 @@ fn t(key: &str) -> &str {
     larp_core::i18n::text(key)
 }
 
+/// From one row of the full panel to the next.
+const ROW: f32 = 24.0;
+/// What the name of a section takes.
+const HEAD: f32 = 32.0;
+
 pub(super) fn full(s: &Full, height: u32) -> Picture {
     let k = scale(height);
     let w = 348.0;
     let (left, right) = (20.0, w - 20.0);
-    let held: Vec<_> = s.held.iter().take(5).collect();
+    let held: Vec<_> = s.held.iter().collect();
+    let (mut picture, card_rows, pc_rows) = (Vec::from_iter(picture_row(s)), card_rows(s), pc_rows(s));
+    if let Some((by, each)) = s.later {
+        picture.push((t("perf.after_restart").to_owned(), format!("{by} {each}x"), true));
+    }
+    let named = |i: usize, other: &str| s.machine.get(i).cloned().unwrap_or_else(|| t(other).to_owned());
     let h = 20.0
         + 34.0
         + 58.0
         + 74.0
         + 62.0
-        + 30.0 * 2.0
-        + if s.card.is_some() { 42.0 + 21.0 * held.len() as f32 + 8.0 } else { 0.0 }
-        + 30.0
-        + 14.0 + 19.0 * s.machine.len() as f32
-        + 14.0;
+        + ROW * picture.len() as f32
+        + HEAD * 2.0
+        + ROW * (card_rows.len() + pc_rows.len()) as f32
+        + if s.card.is_some() { 38.0 + 20.0 * held.len() as f32 } else { 0.0 }
+        + ROW
+        + 8.0;
     let mut c = Canvas::new((w * k).ceil() as u32, (h * k).ceil() as u32);
     ground(&mut c, (0.0, 0.0, w * k, h * k), 18.0 * k, k);
     let made = s.small.each > 1;
@@ -217,41 +278,46 @@ pub(super) fn full(s: &Full, height: u32) -> Picture {
         let label = pen::fitted(14.0 * k, Face::Body, label, (right - left - vw - 10.0) * k);
         c.text(left * k, y * k, 14.0 * k, Face::Body, ink::SOFT, 1.0, &label);
     };
-    row(&mut c, y, t("perf.card_work"), &s.busy.map_or_else(|| "–".to_owned(), |b| format!("{b:.0} %")), ink::TEXT);
-    y += 30.0;
-    row(&mut c, y, t("perf.pc_memory"), &gb(s.memory), ink::TEXT);
-    y += 30.0;
+    let list = |c: &mut Canvas, y: &mut f32, rows: &[Row]| {
+        for (label, value, warns) in rows {
+            row(c, *y, label, value, if *warns { ink::WARN } else { ink::TEXT });
+            *y += ROW;
+        }
+    };
+    // A section's name, a line above it.
+    let head = |c: &mut Canvas, y: &mut f32, name: &str| {
+        let line = (*y - 5.0) * k;
+        c.block((left * k, line, right * k, line + k.max(1.0)), 0.0, Fill::Flat(ink::SOFT), 0.2);
+        let name = pen::fitted(13.0 * k, Face::Strong, name, (right - left) * k);
+        c.text(left * k, (*y + 11.0) * k, 13.0 * k, Face::Strong, ink::ACCENT, 1.0, &name);
+        *y += HEAD;
+    };
+    list(&mut c, &mut y, &picture);
+    head(&mut c, &mut y, &named(0, "perf.card_head"));
+    list(&mut c, &mut y, &card_rows);
     if let Some((used, budget)) = s.card {
         let over = used > budget;
         row(&mut c, y, t("perf.card_memory"), &format!("{} / {}", gb(used), gb(budget)), if over { ink::WARN } else { ink::TEXT });
         let whole = budget.max(used).max(1) as f32;
         let parts: Vec<(f32, Rgb)> = s.held.iter().map(|(_, bytes, c)| (*bytes as f32 / whole, *c)).collect();
         bar(&mut c, y + 13.0, &parts);
-        y += 36.0;
+        y += 32.0;
         for (name, bytes, colour) in held {
-            c.disc((left + 5.0) * k, y * k, 4.0 * k, *colour, 1.0);
+            c.disc((left + 15.0) * k, y * k, 3.6 * k, *colour, 1.0);
             let size = if *bytes >= 1 << 30 { gb(*bytes) } else { format!("{} MB", bytes >> 20) };
             let vw = c.text_right(right * k, y * k, 13.0 * k, Face::Body, ink::TEXT, 1.0, &size) / k;
-            let name = pen::fitted(13.0 * k, Face::Body, name, (right - left - vw - 28.0) * k);
-            c.text((left + 17.0) * k, y * k, 13.0 * k, Face::Body, ink::SOFT, 1.0, &name);
-            y += 21.0;
+            let name = pen::fitted(13.0 * k, Face::Body, name, (right - left - vw - 38.0) * k);
+            c.text((left + 27.0) * k, y * k, 13.0 * k, Face::Body, ink::SOFT, 1.0, &name);
+            y += 20.0;
         }
-        y += 14.0;
+        y += 6.0;
     }
+    head(&mut c, &mut y, &named(1, "perf.pc_head"));
+    list(&mut c, &mut y, &pc_rows);
     if s.shaders_left > 0 {
-        row(&mut c, y, t("perf.shaders_left"), &group(s.shaders_left), ink::WARN);
+        row(&mut c, y, t("perf.shaders_waiting"), &group(s.shaders_left), ink::WARN);
     } else {
         row(&mut c, y, t("perf.shaders"), &group(s.shaders), ink::TEXT);
-    }
-
-    // The machine.
-    y += 22.0;
-    c.block((left * k, y * k, right * k, y * k + (1.0 * k).max(1.0)), 0.0, Fill::Flat(ink::SOFT), 0.2);
-    y += 16.0;
-    for line in &s.machine {
-        let line = pen::fitted(12.5 * k, Face::Body, line, (right - left) * k);
-        c.text(left * k, y * k, 12.5 * k, Face::Body, ink::FAINT, 1.0, &line);
-        y += 19.0;
     }
     c.done()
 }
@@ -381,16 +447,24 @@ mod tests {
             memory: 13 << 30,
             card: Some((3_340 << 20, 3_367 << 20)),
             held: vec![
-                ("Streamed textures".into(), 1_640 << 20, [86, 156, 255]),
-                ("Textures".into(), 700 << 20, [255, 146, 72]),
-                ("Geometry".into(), 380 << 20, [184, 124, 255]),
-                ("Ray tracing".into(), 300 << 20, [255, 98, 124]),
-                ("Frame generation".into(), 220 << 20, [244, 124, 206]),
-                ("Other".into(), 100 << 20, [136, 140, 150]),
+                ("Geometry".into(), 908 << 20, [184, 124, 255]),
+                ("Streamed textures".into(), 852 << 20, [86, 156, 255]),
+                ("Textures and render targets".into(), 643 << 20, [255, 146, 72]),
+                ("Driver, shaders and upscaler".into(), 489 << 20, [84, 92, 110]),
+                ("Shared by passes".into(), 368 << 20, [226, 232, 120]),
+                ("Buffers".into(), 293 << 20, [96, 206, 124]),
+                ("Graphics heap".into(), 174 << 20, [236, 206, 76]),
+                ("Ray tracing".into(), 107 << 20, [255, 98, 124]),
+                ("Reserved, free".into(), 79 << 20, [112, 132, 162]),
+                ("Frame generation".into(), 41 << 20, [244, 124, 206]),
+                ("Other".into(), 60 << 20, [136, 140, 150]),
             ],
             shaders: 10_220,
             shaders_left: 0,
-            machine: vec!["i5-11400H".into(), "RTX 3050 Laptop (4 GB)".into(), "24 GB RAM".into()],
+            sizes: Some((Some("XeSS"), (1114, 627), (1920, 1080))),
+            sensors: Reading { cpu: Some(43.0), ram: Some((17 << 30, 24 << 30)), heat: Some(71), watts: Some(41.0), clock: Some(1495), hot: true },
+            later: Some(("FSR", 2)),
+            machine: vec!["RTX 3050 (4 GB)".into(), "i5-11400H  ·  24 GB RAM".into()],
         }
     }
 

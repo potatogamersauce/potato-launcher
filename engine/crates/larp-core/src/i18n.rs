@@ -204,7 +204,7 @@ pub fn display_width(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     /// How the keys start that Potato added or gave another meaning.
-    const NOT_TRANSLATED: &[&str] = &[
+    const NOT_TRANSLATED: &[&str] = &["look.start.ds_speaker", 
         "look.color.potato",
         "look.default.layer",
         "look.fg.restart",
@@ -230,11 +230,15 @@ mod tests {
         "overlay.compiling_pipelines",
         "overlay.loading_pipelines",
         "overlay.tip.",
+        "perf.after_restart",
         "perf.card_",
         "perf.game",
         "perf.no_generation",
-        "perf.pc_memory",
+        "perf.pc_",
+        "perf.processor",
+        "perf.resolution",
         "perf.shaders",
+        "perf.upscaler",
         "setting.rain_fix.about",
     ];
 

@@ -476,6 +476,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             state.after_foreign(list);
             crate::farblur::record(list, state, output, depth, true, &crate::farblur::Eye {
                 render: title.render,
+                jitter: title.jitter,
                 planes: title.planes,
                 fov: title.fov,
                 depth_inverted: ctx_flags & DEPTH_INVERTED != 0,

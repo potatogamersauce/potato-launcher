@@ -18,6 +18,8 @@
 //! share, [`console`] which console model the title sees. Planned:
 //! `present` (swap chain).
 
+mod livequads;
+mod roomlight;
 mod submitzones;
 mod submitahead;
 #[cfg(windows)]

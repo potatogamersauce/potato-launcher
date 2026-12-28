@@ -344,6 +344,58 @@ pub fn ask_generator(which: Option<u32>) {
     );
 }
 
+/// What the settings ask for that this run cannot change to: Intel's swap chain is made at the start, so XeSS
+/// begins and ends with a run. The generator the next run has, and its frames shown for each of the title's.
+pub(crate) fn after_restart() -> Option<(&'static str, u32)> {
+    let intel = || {
+        crate::host::host_if_initialized()
+            .and_then(|h| h.adapter_description_and_memory())
+            .is_some_and(|(name, _)| name.contains("Intel"))
+    };
+    let runs = crate::xefg::presents().then(|| crate::xefg::status().map_or(2, |(_, shown)| shown));
+    let at_start = crate::xefg::on();
+    let which = ASKED_GENERATOR.load(Relaxed);
+    let xess = which == 5 || which == 0 && at_start;
+    // (The others are not prepared beside XeSS, so what FSR hands on from 3x is said here.)
+    let another = if xess || asked() > 1 && named() == Generator::Fsr { Generator::Mvfg } else { named() };
+    later(xess, asked(), runs, at_start, another.name(), intel)
+}
+
+/// [`after_restart`], of: XeSS is asked for, and `count` frames generated; what XeSS shows if it `runs`; whether it
+/// was asked for at the start; and who makes the pictures where it does not.
+fn later(
+    xess: bool,
+    count: u32,
+    runs: Option<u32>,
+    at_start: bool,
+    another: &'static str,
+    intel: impl Fn() -> bool,
+) -> Option<(&'static str, u32)> {
+    let shown = count + 1;
+    match (count > 0, xess, runs) {
+        (false, ..) => None,
+        (_, true, Some(now)) => (shown != now).then(|| (if shown == 2 || intel() { "XeSS" } else { another }, shown)),
+        (_, false, Some(_)) => Some((another, shown)),
+        // (Asked for at the start and not running: it failed, and would again.)
+        (_, true, None) => (!at_start && (shown == 2 || intel())).then_some(("XeSS", shown)),
+        (_, false, None) => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn what_waits_for_a_restart_is_said() {
+    let [nvidia, intel] = [|| false, || true];
+    assert_eq!(later(true, 1, Some(2), true, "MVFG", nvidia), None, "XeSS 2x runs as asked");
+    assert_eq!(later(true, 3, Some(2), true, "MVFG", nvidia), Some(("MVFG", 4)));
+    assert_eq!(later(true, 3, Some(2), true, "MVFG", intel), Some(("XeSS", 4)));
+    assert_eq!(later(false, 1, Some(2), true, "FSR", nvidia), Some(("FSR", 2)));
+    assert_eq!(later(false, 0, Some(2), true, "FSR", nvidia), None, "off works at once");
+    assert_eq!(later(true, 1, None, false, "MVFG", nvidia), Some(("XeSS", 2)));
+    assert_eq!(later(true, 2, None, false, "MVFG", nvidia), None, "MVFG makes 3x now and after");
+    assert_eq!(later(false, 2, None, false, "FSR", nvidia), None);
+}
+
 /// Multiplier (`2..=6`) requested via `settings.ini` when `frame_generator = xess`
 /// (`5`) and `frame_generation` is non-zero (`1..=5` generated frames), else `0`.
 pub(crate) fn asked_xess_multiplier() -> u32 {

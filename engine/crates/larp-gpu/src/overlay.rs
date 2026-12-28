@@ -24,6 +24,7 @@ pub mod panels;
 mod panels_paint;
 pub mod pen;
 pub mod perf;
+mod sensors;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

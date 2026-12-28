@@ -5243,6 +5243,62 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
         inc_dispatched();
+        self.room_light(list, &p);
+    }
+
+    /// After a dispatch of the pipeline `p`: what keeps the sky's light out of rooms on a card without rays
+    /// (`crate::roomlight`; nothing on one with them).
+    fn room_light(&mut self, list: &HostList, p: &HostPipeline) {
+        use crate::descriptor::View;
+        use crate::roomlight::{DEPTH, Role, Views, after, role};
+        let Some(role) = p.stages.first().and_then(|s| role(&s.shader.hash)) else { return };
+        let heap_key = self.host_heaps[0];
+        if heap_key == 0 {
+            return;
+        }
+        let Some(heap) = crate::descriptor::heap(heap_key as This).host() else { return };
+        let mut bind = |(slot, offset): (usize, u64), writes: bool| {
+            let Some(&Root::Table(table)) = self.roots_ref(true).get(slot) else { return None };
+            let view = crate::descriptor::view(table + offset * 4)?;
+            if !matches!((&view, writes), (View::Unordered(..), true) | (View::Shader(..), false)) {
+                return None;
+            }
+            let index = self.single(heap_key, heap)?;
+            let made = heap.make_held(index, &view)?;
+            // SAFETY: a live resource.
+            let of = unsafe { made.GetDesc() };
+            Some((of, heap.gpu_handle(index), made))
+        };
+        let Some((of, image, made)) = bind(role.image(), true) else {
+            once!(?role, "light in rooms: the image a program writes was not found");
+            return;
+        };
+        let volume = matches!(role, Role::Air | Role::Alpha);
+        let format = match role {
+            Role::Resolve => matches!(of.Format.0, 42 | 39),
+            Role::Reflect => matches!(of.Format.0, 2 | 10 | 26),
+            _ => matches!(of.Format.0, 26 | 10),
+        };
+        if !format || volume != (of.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D) {
+            once!(?role, format = of.Format.0, "light in rooms: another image than expected");
+            return;
+        }
+        let depth = if role == Role::Resolve {
+            let Some(depth) = bind(DEPTH, false).filter(|(d, ..)| (d.Width, d.Height) == (of.Width, of.Height)) else {
+                once!("light in rooms: no depth of the light's size");
+                return;
+            };
+            list.keep(&depth.2);
+            Some(depth.1)
+        } else {
+            None
+        };
+        list.keep(&made);
+        let views =
+            Views { image, depth, size: [of.Width as u32, of.Height], slices: u32::from(of.DepthOrArraySize) };
+        if after(list, role, &views) {
+            self.host_compute_lost();
+        }
     }
 
     /// With the pass recorder on (`crate::passrec`), before an execution of
@@ -8395,6 +8451,7 @@ impl State {
         self.note_views(list, kind == DISPATCH, Some(if parts.is_some() { None } else { Some((arguments, len)) }));
         if kind == DISPATCH {
             inc_dispatched();
+            self.room_light(list, &p);
         } else {
             inc_drawn();
         }

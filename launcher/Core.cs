@@ -16,7 +16,7 @@ using System.Web.Script.Serialization;
 static class App
 {
     public const string TitleId = "7952987A";
-    public static string Root, Version = "5.0.6";
+    public static string Root, Version = "5.0.7";
     public static IniFile Config;      // potato.ini
     public static bool Quiet;
 
@@ -147,12 +147,13 @@ class IniFile
     }
 }
 
-class Names { public string k, e, n; public string[] c; public bool r; public int s; }
+/// d: the game's own value (read on a Series S). w: when a change in the F10 menu counts, 1 at once, 2 at the next start, 0 not in that menu.
+class Names { public string k, e, n, d; public string[] c; public bool r; public int s, w; }
 
 /// One setting of the engine.
 class Setting
 {
-    public string Label, Help, Group, Store;
+    public string Label, Help, Group, Section, Store; public int Place;
     public Dictionary<string, string> Texts; // how a value is shown, when that differs from the value
     public Names A;
     public string[] Choices;
@@ -165,7 +166,48 @@ static class Catalog
 {
     public static List<Setting> All = new List<Setting>();
     public static Dictionary<string, string[]> Options = new Dictionary<string, string[]>();
-    public static readonly string[] Groups = { "Display", "Upscaling", "Textures", "Shadows and light", "World", "Effects", "Overlays", "Controller", "Other" };
+    /// The pages of the settings, each in sections. Often has the ones most players look for, which stand on their own page as well.
+    public const string Often = "Most used";
+    static readonly string[] pages = {
+        "Screen|Window|display_mode resolution stretch scaling_mode larp_no_tearing sync_interval frame_rate desired_fps",
+        "Screen|Brightness|gamma exposure",
+        "Screen|Game interface|language hud_placement hud_scale larp_ui_half map_msaa",
+        "Upscaling and frames|Upscaler|upscaler upscaler_mode upscaler_sharpening sharpen_intensity larp_dlss_preset ray_reconstruction rr_preset taa",
+        "Upscaling and frames|Frame generation|frame_generation frame_generator larp_anr fg_even fg_even_ticks xess_fg_interface fg_backend mfg_unlocker",
+        "Upscaling and frames|Button delay|reflex reflex_with_xess",
+        "Upscaling and frames|Extras|larp_optiscaler nvapi_cvv",
+        "World|People and traffic|crowd_density traffic_density vehicle_hd_count vehicle_lod_bias damage_models_enabled",
+        "World|What you see far away|object_detail_distance grass_lod small_cull_threshold imposter_quality",
+        "World|Trees and ground|tree_quality tree_tessellation_enabled tessellation",
+        "World|Water and rain|rain_fix water_quality water_reflection_res_x water_reflection_res_y water_reflection_ssr water_simulation_quality water_surface_wave_sim_quality water_tessellation_quality water_lighting_quality",
+        "Textures|Sharpness|texture_detail larp_force_af texture_quality texture_level_bias pom_quality decal_quality decoration_texture_shift",
+        "Textures|Graphics memory|larp_tier_a_tune larp_extreme_tune larp_dstorage_cache_gb texture_streaming_quality texture_upgrades_a_frame hair_gpu_memory_budget",
+        "Textures|Limits|people_texture_limit people_props_texture_limit vehicle_texture_limit weapon_texture_limit",
+        "Textures|Texture distance|texture_distance_all texture_distance_high_mat texture_distance_medium_mat texture_distance_low_mat texture_distance_buildings texture_distance_objects texture_distance_hd_models texture_distance_lone_hd texture_distance_distant texture_distance_far_1 texture_distance_far_2 texture_distance_far_3 texture_distance_far_4",
+        "Light and shadows|Light|lighting_quality global_illumination_quality reflection_quality mirror_quality alpha_transmission ssro_sample_count timecycle_quality",
+        "Light and shadows|Shadows|directional_shadow_quality local_shadow_quality directional_screen_space_shadow_quality shadow_soft_shadows shadow_long_shadows shadow_grass_shadows shadow_particle_shadows shadow_alpha_shadow_quality shadow_alpha_tinted_shadows world_height_shadow_quality",
+        "Light and shadows|Ray tracing|software_rt bvh_quality rt_directional_shadows rt_local_shadows rt_lod_light_shadows rt_dynamic_shadows",
+        "Light and shadows|Fog and light beams|volumetrics_quality volumetrics_lighting_quality volumetrics_raymarch_resolution_unclamped",
+        "Effects|Far away|distance_blur distance_haze",
+        "Effects|Blur|depth_of_field motion_blur motion_blur_limit motion_blur_scale",
+        "Effects|Picture filter|color_filter color_filter_strength filter_vibrance filter_contrast filter_sharpen",
+        "Effects|Camera lens|light_glow lens_flares lens_flares_screen_res_div_exponent vignette film_grain chromatic_aberration",
+        "Effects|View|first_person",
+        "Controls|Input|controls prompts larp_aim_assist larp_lmb_melee",
+        "Controls|PlayStation controller|larp_dualsense ds_triggers ds_trigger_strength ds_haptics haptics_gain ds_speaker ds_lightbar",
+        "Performance panel|Panel|perf_overlay panel_scale panel_corner panel_opacity panel_color panel_small_detail advisor",
+        "Fine tuning|Detail|graphics_quality_preset particle_quality subsurface_scatter_quality deepsurface_quality fur_display_quality hair_simulation_quality",
+        "Fine tuning|Graphics card|async_compute_enabled transfer_queues_enabled vrs_enabled" };
+    static readonly string[] often = "display_mode resolution upscaler upscaler_mode frame_generation frame_generator distance_blur distance_haze texture_detail crowd_density traffic_density object_detail_distance motion_blur light_glow gamma hud_scale larp_aim_assist perf_overlay".Split(' ');
+    public static readonly string[] Groups = new[] { Often }.Concat(pages.Select(p => p.Split('|')[0]).Distinct()).ToArray();
+    /// The settings of a page in their order.
+    public static IEnumerable<Setting> Page(string group) { return group == Often ? often.Select(k => All.First(s => s.Id == k)) : All.Where(s => s.Group == group).OrderBy(s => s.Place); }
+    /// Puts each setting where the table has it. One the table does not name comes last, so none is lost.
+    static void Arrange()
+    {
+        int n = 0; foreach (var p in pages) { var x = p.Split('|'); foreach (var k in x[2].Split(' ')) { var s = All.FirstOrDefault(i => i.Id == k); if (s == null) { App.Log("settings: no " + k); continue; } s.Group = x[0]; s.Section = x[1]; s.Place = ++n; } }
+        foreach (var s in All.Where(i => i.Place == 0)) { App.Log("settings: no place for " + s.Id); s.Group = "Fine tuning"; s.Section = "More"; s.Place = ++n; }
+    }
 
     public static void Load()
     {
@@ -178,6 +220,7 @@ static class Catalog
             s.Choices = s.A.c.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             All.Add(s);
         }
+        Arrange();
         foreach (var kv in (Dictionary<string, object>)root["options"]) Options[kv.Key] = ((object[])kv.Value).Cast<string>().ToArray();
     }
     static Names Read(Dictionary<string, object> d, string engine)
@@ -207,7 +250,7 @@ static class GameSettings
         // A new data folder starts with the settings for this card; settings that exist are never replaced.
         bool fresh = false; if (!File.Exists(FilePath) && File.Exists(DefaultPath)) { Directory.CreateDirectory(App.TitleDir); File.Copy(DefaultPath, FilePath); fresh = true; }
         if (!File.Exists(MenuPath) && File.Exists(MenuDefaults)) { Directory.CreateDirectory(App.TitleDir); File.Copy(MenuDefaults, MenuPath); }
-        ClearFog(); MorePeople(); menu = IniFile.Load(MenuPath, false); menuDefaults = IniFile.Load(MenuDefaults, false);
+        ClearFog(); MorePeople(); LightEdges(); FinerPicture(); FasterTextures(); menu = IniFile.Load(MenuPath, false); menuDefaults = IniFile.Load(MenuDefaults, false);
         file = IniFile.Load(FilePath, false); defaults = IniFile.Load(DefaultPath, false); var c = Hardware.Best(); if (c == null) return;
         Change(defaults, Hardware.Changes(c, App.Mode)); if (fresh) { Change(file, Hardware.Changes(c, App.Mode)); file.Save(); }
     }
@@ -223,6 +266,52 @@ static class GameSettings
         };
         clear(FilePath, App.Mode); foreach (var m in App.Modes) clear(ModeFile(m), m);
         App.Put("potato", "fog_own", "1");
+    }
+    /// Once, from 5.0.7 on: more texture steps a frame. The 20 of before are 1,200 a second at 60 frames and only 300 at 15, so
+    /// what lies ahead stayed flat for long. 80 at 15 frames is what 20 are at 60.
+    static void FasterTextures()
+    {
+        if (App.Quiet || App.Get("potato", "textures_own", "") == "1") return;
+        Action<string, string> more = (f, mode) =>
+        {
+            if (!File.Exists(f)) return; var i = IniFile.Load(f, false);
+            if (i.Get(null, "texture_upgrades_a_frame") == "20") { i.Set(sections[1], "texture_upgrades_a_frame", mode == "high" || mode == "ultra" ? "40" : "80", true); i.Save(); }
+        };
+        more(FilePath, App.Mode); foreach (var m in App.Modes) more(ModeFile(m), m);
+        App.Put("potato", "textures_own", "1");
+    }
+    /// Once, from 5.0.7 on: no darkened edges in Performance and on cards without ray tracing. On, chosen by the player, stays.
+    static void LightEdges()
+    {
+        if (App.Quiet || App.Get("potato", "edges_own", "") == "1") return; var c = Hardware.Best(); if (c == null || !c.Asked) return;
+        Action<string, string> clear = (f, mode) =>
+        {
+            if (!Hardware.DarkEdges(c, mode) || !File.Exists(f)) return; var i = IniFile.Load(f, false); string v = i.Get(null, "vignette");
+            if (v == null || v == "" || v == "default") { i.Set(sections[1], "vignette", "off", true); i.Save(); }
+        };
+        clear(FilePath, App.Mode); foreach (var m in App.Modes) clear(ModeFile(m), m);
+        App.Put("potato", "edges_own", "1");
+    }
+    /// Once, from 5.0.7 on: Performance Quality on an RTX card with 4 GB gets its finer picture (Hardware.Changes), but only where the
+    /// whole picture is still as 5.0.6 set it. One value of the player's own in it, and all of it stays.
+    static void FinerPicture()
+    {
+        if (App.Quiet || App.Get("potato", "picture_own", "") == "1") return; var c = Hardware.Best(); if (c == null || !c.Asked) return;
+        if (c.Rtx && c.Gb > 3.3 && c.Gb <= 5.2)
+        {
+            string f = App.Mode == "balanced" ? FilePath : ModeFile("balanced");
+            if (File.Exists(f))
+            {
+                var i = IniFile.Load(f, false); Func<string, string, bool> old = (k, v) => i.Get(null, k) == v;
+                if (old("resolution", "1280x720") && old("upscaler", "dlss") && old("upscaler_mode", "quality") && old("upscaler_sharpening", "0.6") && old("texture_detail", "2 levels down"))
+                {
+                    i.Set(sections[1], "upscaler_mode", "ultra quality", true); i.Set(sections[1], "upscaler_sharpening", "0.2", true); i.Set(sections[1], "texture_detail", "1 level down", true);
+                    foreach (var k in new[] { "depth_of_field", "motion_blur", "chromatic_aberration", "film_grain" }) if (old(k, "off")) i.Set(sections[1], k, "default", true);
+                    i.Save();
+                }
+            }
+        }
+        App.Put("potato", "picture_own", "1");
     }
     /// Until 5.0.4 the launcher had put in 40 % people and cars (50 to 75 % in Quality and Ultra Quality), which left streets empty.
     /// Once, that value becomes the new one of the mode; any other is the player's choice and stays.
@@ -287,6 +376,11 @@ static class GameSettings
         var old = file; bool kept = File.Exists(ModeFile(to)); file = kept ? IniFile.Load(ModeFile(to), false) : Made(null); file.Path = FilePath;
         foreach (var kv in old.Items(null).Where(kv => Free(kv.Key))) { var s = Find(kv.Key); if (s != null) file.Set(sections[s.A.s], kv.Key, kv.Value, true); }
         file.Save(); App.Log("mode " + from + " -> " + to + (kept ? ", its own settings" : ", settings made for this card"));
+    }
+    /// Another card: what the modes kept was made for the old one, so each is made anew when it is chosen. The old files stay as backups.
+    public static void ForgetModes()
+    {
+        foreach (var m in App.Modes) { string f = ModeFile(m); if (!File.Exists(f)) continue; string to = Path.Combine(SetsDir, "Backup " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + " " + App.Name(m) + ".ini"); if (File.Exists(to)) File.Delete(to); File.Move(f, to); }
     }
     static string ModeFile(string mode) { return Path.Combine(SetsDir, "Mode " + App.Name(mode) + ".ini"); }
     public static Setting Find(string key) { return Catalog.All.FirstOrDefault(s => s.A.k == key); }
@@ -507,7 +601,8 @@ class LogReader
     public readonly List<Sample> Samples = new List<Sample>();
     public int ShadersLeft, ShadersMost; public bool Loaded; public bool Loading { get { return !Loaded; } } // loaded: the game got past its shaders
     public LogReader(string path) { this.path = path; }
-    public void Update()
+    public void Update() { lock (path) Read(); }
+    void Read()
     {
         try
         {

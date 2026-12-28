@@ -206,17 +206,33 @@ pub(crate) fn wake(device: &ID3D12Device, resources: &[&ID3D12Resource]) {
     for r in resources {
         set_resource(device, r, Priority::Critical);
     }
-    if objects.iter().any(Option::is_none) {
+    // Taking them off the card and putting them back at once moves them there now, but a shader can still reach one
+    // through a descriptor no barrier tells of, and then the card hangs (0x887A0006; AMER 6.1.4 left the same step out
+    // for that). The raised priority alone lets Windows bring them back. `LARP_TWIN_WAKE_EVICT=1`: as before.
+    static CYCLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*CYCLE.get_or_init(|| std::env::var("LARP_TWIN_WAKE_EVICT").is_ok_and(|v| v.trim() == "1"))
+        || objects.iter().any(Option::is_none)
+    {
         return;
     }
     // SAFETY: live pageables of the device, resident since they were made and
     // named by no list the card has yet to finish; made resident again before
     // any list that names them can be submitted (`Rest::used`).
     unsafe {
-        if device.Evict(&objects).is_ok()
-            && let Err(e) = device.MakeResident(&objects)
-        {
-            tracing::error!(error = %e, "residency: a depth twin could not be made resident again");
+        if device.Evict(&objects).is_err() {
+            return;
+        }
+        // On a full card this can fail for a moment, and a texture used while it is not there ends the run
+        // (0x887A0005): asked again until it is, for up to a second.
+        for again in 0..500u32 {
+            match device.MakeResident(&objects) {
+                Ok(()) if again == 0 => return,
+                Ok(()) => return tracing::warn!(again, "residency: a depth twin came back late, the memory was full"),
+                Err(e) if again == 499 => {
+                    tracing::error!(error = %e, "residency: a depth twin could not be made resident again");
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
+            }
         }
     }
 }

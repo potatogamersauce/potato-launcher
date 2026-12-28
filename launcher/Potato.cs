@@ -17,10 +17,10 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Potato")]
 [assembly: AssemblyCompany("Alyong")]
-[assembly: AssemblyFileVersion("5.0.6.0")]
+[assembly: AssemblyFileVersion("5.0.7.0")]
 [assembly: AssemblyProduct("Potato")]
 [assembly: AssemblyDescription("Console game launcher tuned for 4 GB graphics cards")]
-[assembly: AssemblyVersion("5.0.6.0")]
+[assembly: AssemblyVersion("5.0.7.0")]
 
 static class Program
 {
@@ -31,7 +31,7 @@ static class Program
         using (var one = new Mutex(true, "Potato-5-starter", out created))
         using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, "Potato-5-show"))
         {
-            if (!created && !check && !args.Any(a => a.StartsWith("--shots="))) { show.Set(); return 0; } // a second start brings the first one to the front
+            if (!created && !check && !args.Any(a => a.StartsWith("--shots=") || a.StartsWith("--engine="))) { show.Set(); return 0; } // a second start brings the first one to the front
             try
             {
                 string ini = Path.Combine(App.Root, "potato.ini"); if (!File.Exists(ini)) throw new FileNotFoundException("potato.ini is missing. It must be next to Potato.exe.");

@@ -6,8 +6,8 @@
 //!
 //! In a fight or a crowd the title draws 8,000 to 13,000 things a frame and a small card falls to
 //! 10 frames a second, whatever the size of the picture. What is thinned is what is seen least:
-//! grass, tiny objects, the distance at which models change, people and cars that are yet to
-//! appear. The picture's size, the textures and the things close by stay as they are. Nothing is
+//! grass, tiny objects, the distance at which people and cars change to simpler models, and those yet
+//! to appear. The picture's size, the textures and the things close by stay as they are. Nothing is
 //! ever set above the player's own choice, and nothing is written to the settings file.
 //!
 //! What a heavy scene costs is its people and its cars: in a played hour (2026-12-25) both took
@@ -32,14 +32,32 @@ pub const MOST: u8 = 6;
 
 /// What the guard makes of an option's value at a step; `None`: not one of its options. `now` is
 /// the player's value, or the title's own.
+///
+/// Not the distances of grass and small things, unless `LARP_GUARD_NEAR=1`: a card that plays below
+/// the floor all the time stays at the last step for hours, and they came up right before a driving
+/// player's eyes. (2026-12-28: one session stood at step 6 from its second minute on.)
 pub fn thinned(key: &str, step: u8, now: f64) -> Option<f64> {
+    if matches!(key, "grass_lod" | "small_cull_threshold") && !near() {
+        return None;
+    }
+    thinned_at(key, step, now)
+}
+
+/// Whether the guard also draws the distances nearer, as it did before.
+fn near() -> bool {
+    static NEAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NEAR.get_or_init(|| std::env::var("LARP_GUARD_NEAR").as_deref() == Ok("1"))
+}
+
+fn thinned_at(key: &str, step: u8, now: f64) -> Option<f64> {
     let i = usize::from(step.min(MOST));
     let least = |factor: [f64; 7], floor: f64| Some((now * factor[i]).max(floor.min(now)));
     match key {
-        "object_detail_distance" => least([1.0, 1.0, 0.8, 0.65, 0.5, 0.5, 0.5], 0.25),
+        // (Not "object_detail_distance": trees and buildings turned to their simple models twice as close, right
+        // before a driving player's eyes, and changed again with every step. 2026-12-27.)
         "grass_lod" => least([1.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5], 0.25),
         "vehicle_hd_count" => Some(if i == 0 { now } else { now.min(1.0) }),
-        "small_cull_threshold" => Some(now.max([0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 4.0][i])),
+        "small_cull_threshold" => Some(now.max([0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0][i])),
         // Shadows of smoke and of grass: little to see in a fight, and drawn again for every light.
         // (Not "shadow_alpha_shadow_quality" and "alpha_transmission": without them the leaves of a
         // palm throw the shadow of the whole card they are painted on, a large dark patch on the
@@ -80,10 +98,18 @@ pub fn set_own(key: &str, chosen: bool) {
     }
 }
 
+/// Whether a step takes people and cars from the streets too. Not by default: a card that plays
+/// below the floor all the time had 65 % set and saw 39 % of the people and 33 % of the cars.
+/// `LARP_GUARD_STREETS=1`: as before.
+fn thins() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("LARP_GUARD_STREETS").as_deref() == Ok("1"));
+    *ON
+}
+
 /// The people and the cars of a step, but for what the player chose.
 fn thin_streets(step: u8) {
-    let people = if own("crowd_density") { 1.0 } else { crowd_part(step) };
-    let cars = if own("traffic_density") { 1.0 } else { traffic_part(step) };
+    let people = if own("crowd_density") || !thins() { 1.0 } else { crowd_part(step) };
+    let cars = if own("traffic_density") || !thins() { 1.0 } else { traffic_part(step) };
     crate::population::set_guard(people, cars);
 }
 
@@ -99,9 +125,11 @@ pub fn traffic_part(step: u8) -> f32 {
 }
 
 /// The part of the distances at which people and cars change to their simpler models at a step.
-/// The nearest few metres keep the full model at every step.
+/// The nearest few metres keep the full model at every step. Never under seven tenths: at a third,
+/// cars and people changed their models in plain sight on every road.
 pub fn model_part(step: u8) -> f32 {
-    [1.0, 0.85, 0.72, 0.6, 0.5, 0.42, 0.35][usize::from(step.min(MOST))]
+    let parts = if near() { [1.0, 0.85, 0.72, 0.6, 0.5, 0.42, 0.35] } else { [1.0, 0.9, 0.8, 0.75, 0.7, 0.7, 0.7] };
+    parts[usize::from(step.min(MOST))]
 }
 
 /// Where the title keeps the scale of those distances (`larp_game::hooks::LodScale::models`; 0: not
@@ -390,8 +418,8 @@ mod tests {
     #[test]
     fn the_models_scale_is_only_ever_made_smaller() {
         for step in 0..=MOST {
-            assert!(model_part(step) <= 1.0 && model_part(step) >= 0.3);
-            assert!(step == 0 || (model_part(step) < model_part(step - 1) && crowd_part(step) <= crowd_part(step - 1)));
+            assert!(model_part(step) <= 1.0 && model_part(step) >= 0.7);
+            assert!(step == 0 || (model_part(step) <= model_part(step - 1) && crowd_part(step) <= crowd_part(step - 1)));
         }
         assert_eq!(models_scaled(0.8, 0.5), Some(0.4));
         assert_eq!(models_scaled(0.0, 0.5), None);
@@ -456,21 +484,21 @@ mod tests {
     fn nothing_goes_above_the_players_choice() {
         for step in 0..=MOST {
             for v in [0.0, 0.25, 0.5, 1.0, 4.0] {
-                assert!(thinned("object_detail_distance", step, v).unwrap() <= v);
-                assert!(thinned("grass_lod", step, v).unwrap() <= v);
+                assert!(thinned_at("grass_lod", step, v).unwrap() <= v);
                 for key in ["vehicle_hd_count", "shadow_long_shadows", "shadow_grass_shadows", "decal_quality"] {
                     assert!(thinned(key, step, v).unwrap() <= v);
                     assert_eq!(thinned(key, 0, v), Some(v));
                 }
                 // A size below which things are not drawn: never below the player's.
-                assert!(thinned("small_cull_threshold", step, v).unwrap() >= v);
+                assert!(thinned_at("small_cull_threshold", step, v).unwrap() >= v);
             }
             assert_eq!(thinned("resolution", step, 1.0), None);
             assert_eq!(thinned("shadow_alpha_shadow_quality", step, 1.0), None);
             assert_eq!(thinned("alpha_transmission", step, 1.0), None);
             assert!((0.6..=1.0).contains(&crowd_part(step)) && (0.5..=1.0).contains(&traffic_part(step)));
         }
-        assert_eq!(thinned("object_detail_distance", 0, 0.5), Some(0.5));
-        assert_eq!(thinned("object_detail_distance", MOST, 0.5), Some(0.25));
+        for key in ["object_detail_distance", "grass_lod", "small_cull_threshold"] {
+            assert_eq!(thinned(key, MOST, 0.5), None, "{key} comes nearer while driving");
+        }
     }
 }

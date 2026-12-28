@@ -78,7 +78,7 @@ float3 filmic_scurve(float3 c, float amt) {
     float3 s = saturate(c);
     return c + amt * s * (1.0 - s) * (s - 0.5) * 3.6;
 }
-float3 apply_preset(float3 c, uint preset) {
+float3 graded(float3 c, uint preset) {
     float lum = saturate(luma709(c));
     float sh = pow(1.0 - lum, 2.2);
     float hi = pow(lum, 1.8);
@@ -98,14 +98,9 @@ float3 apply_preset(float3 c, uint preset) {
         print_c += float3(0.032, 0.014, -0.022) * hi;
         return filmic_scurve(print_c, 0.14);
     } else if (preset == 2u) {
-        // Miami Vice '84 (Michael Mann Night): deep slate-indigo shadows, selective cyan-magenta neon
-        float3 noir = c;
-        noir += float3(-0.026, -0.004, 0.034) * sh;
-        noir += float3(0.008, 0.006, 0.012) * hi;
-        float neon = smoothstep(0.22, 0.65, sat);
-        float nl = luma709(noir);
-        noir = lerp(noir, nl + (noir - nl) * 1.22, neon);
-        return filmic_scurve(noir, 0.20);
+        // Noir (Potato): black and white, slightly cool; the dark end is held back so that nights stay readable
+        float to = lum + 0.9 * lerp(0.5, 1.0, smoothstep(0.0, 0.25, lum)) * lum * (1.0 - lum) * (lum - 0.5);
+        return to * float3(0.975, 1.0, 1.035);
     } else if (preset == 3u) {
         // Golden Coast (Fuji Velvia Luxury): deep ocean aqua/blues + warm amber-peach sunlight
         float3 vel = c;
@@ -149,8 +144,27 @@ float3 apply_preset(float3 c, uint preset) {
         float pl = luma709(pt);
         pt = pl + (pt - pl) * 1.04;
         return filmic_scurve(pt, 0.06);
+    } else if (preset == 8u) {
+        // OLED (Potato): deep darks and full colours, by the light alone, so that no hue turns. The very dark
+        // end is held back (rooms at night stay readable), bright things keep their light, skin its colour.
+        float depth = 0.66 * lerp(0.6, 1.0, smoothstep(0.0, 0.2, lum));
+        float to = lum + depth * lum * (1.0 - lum) * (lum - 0.53);
+        float3 o = c * (to / max(lum, 1e-4));
+        float s = saturate(max(o.r, max(o.g, o.b)) - min(o.r, min(o.g, o.b)));
+        float skin = smoothstep(0.02, 0.18, o.r - o.g) * smoothstep(0.01, 0.15, o.g - o.b);
+        return to + (o - to) * (1.0 + 0.34 * (1.0 - s * 0.75) * (1.0 - 0.6 * skin));
     }
     return c;
+}
+// The film looks moved a colour by a few steps of 255, which nobody saw (the user, 2026-12-28): their colour is taken
+// further here, their change of the light as it is, so that no look makes the dark parts darker than it did.
+float3 apply_preset(float3 c, uint preset) {
+    float3 g = graded(c, preset);
+    if (preset == 2u || preset == 8u) return g;
+    float far = preset == 4u ? 1.9 : (preset == 5u ? 2.6 : 3.4);
+    float3 d = g - c;
+    float dl = luma709(d);
+    return c + dl + (d - dl) * far;
 }
 float3 apply_vibrance_and_contrast(float3 c) {
     if (abs(vibrance) > 0.001) {
@@ -231,8 +245,13 @@ float4 texel(Corner c) : SV_Target {
 
 /// Live exposure offset in EV (`LARP_EXPOSURE`, -2.0 to +2.0, 0.0 = off), stored as f32 bits.
 static EXPOSURE_EV: AtomicU32 = AtomicU32::new(0);
-/// Built-in Game Filter preset (`0` = off, `1..=7` = curated cinematic film presets).
+/// Built-in Game Filter preset (`0` = off, `1..=7` = curated cinematic film presets or [`OLED`]). Off unless picked (the user, 2026-12-28).
 static FILTER_PRESET: AtomicU32 = AtomicU32::new(0);
+/// Deep darks and full colours, as an OLED screen shows them.
+const OLED: u32 = 8;
+fn preset() -> u32 {
+    FILTER_PRESET.load(Ordering::Relaxed)
+}
 /// Built-in Game Filter strength (`0.0..=1.0`, default `1.0`), stored as f32 bits.
 static FILTER_STRENGTH: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 /// Built-in Game Filter vibrance (`-0.20..=0.40`, default `0.0`), stored as f32 bits.
@@ -248,9 +267,9 @@ pub fn ask_exposure(ev: f64) {
     EXPOSURE_EV.store(clamped.to_bits(), Ordering::Relaxed);
 }
 
-/// Sets the built-in cinematic color filter preset (`0` = off, `1..=7`).
-pub fn ask_color_filter(preset: u32) {
-    FILTER_PRESET.store(preset.min(7), Ordering::Relaxed);
+/// Sets the built-in cinematic color filter preset (`0` = off, `1..=8`; `None`: off).
+pub fn ask_color_filter(preset: Option<u32>) {
+    FILTER_PRESET.store(preset.map_or(0, |p| p.min(OLED)), Ordering::Relaxed);
 }
 
 /// Sets the built-in cinematic color filter blend strength (`0.0..=1.0`).
@@ -284,7 +303,7 @@ pub fn exposure_ev() -> f32 {
 
 /// Whether any built-in color filter, vibrance, contrast, or CAS-lite sharpening is active.
 pub fn filter_active() -> bool {
-    let preset = FILTER_PRESET.load(Ordering::Relaxed);
+    let preset = preset();
     let strength = f32::from_bits(FILTER_STRENGTH.load(Ordering::Relaxed));
     let vib = f32::from_bits(FILTER_VIBRANCE.load(Ordering::Relaxed));
     let con = f32::from_bits(FILTER_CONTRAST.load(Ordering::Relaxed));
@@ -582,7 +601,7 @@ pub(crate) fn record(
             let iw = if pdesc.Width > 0 { 1.0 / pdesc.Width as f32 } else { 0.0 };
             let ih = if pdesc.Height > 0 { 1.0 / pdesc.Height as f32 } else { 0.0 };
             (
-                FILTER_PRESET.load(Ordering::Relaxed),
+                preset(),
                 f32::from_bits(FILTER_STRENGTH.load(Ordering::Relaxed)),
                 f32::from_bits(FILTER_VIBRANCE.load(Ordering::Relaxed)),
                 f32::from_bits(FILTER_CONTRAST.load(Ordering::Relaxed)),
@@ -618,8 +637,15 @@ pub(crate) fn record(
             let source = plane.GetDesc();
             if source.Height > 0 && source.Width * 9 == u64::from(source.Height) * 16 {
                 let width = vp.Width * (size[1] as f32 * 16.0 / 9.0) / size[0] as f32;
-                vp.TopLeftX += (vp.Width - width) * 0.5;
-                vp.Width = width;
+                if width <= vp.Width {
+                    vp.TopLeftX += (vp.Width - width) * 0.5;
+                    vp.Width = width;
+                } else {
+                    // A picture taller than 16:9 (16:10): the interface keeps its shape in the middle.
+                    let height = vp.Height * (size[0] as f32 * 9.0 / 16.0) / size[1] as f32;
+                    vp.TopLeftY += (vp.Height - height) * 0.5;
+                    vp.Height = height;
+                }
             }
         }
         if !blend && window_viewport.is_some() {

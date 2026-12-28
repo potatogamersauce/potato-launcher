@@ -86,7 +86,7 @@ struct Title {
 static TITLE: OnceLock<Title> = OnceLock::new();
 
 /// Which pictures a movie that loads the icon movie gets from now on
-/// ([`show`]): 0 the title's own, 1 key caps, 2 PlayStation symbols.
+/// ([`show`]): 0 the title's own, 1 key caps, 2 PlayStation symbols, 3 key caps at the wheel.
 static SHOWN: AtomicU8 = AtomicU8::new(1);
 
 /// Icon movies answered so far, for [`show`]'s log line.
@@ -108,6 +108,7 @@ pub fn show(style: Option<Style>) {
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
+        Some(Style::WheelKeys) => 3,
     };
     if SHOWN.swap(to, Ordering::Relaxed) != to {
         let loads = LOADS.load(Ordering::Relaxed);
@@ -143,7 +144,7 @@ fn warn_once(warning: Warning) {
 struct Copies {
     /// All pictures in one movie, by the set it shows first ([`switch::combine`]);
     /// without it a movie keeps the pictures it was loaded with.
-    all: Option<[&'static [u8]; 3]>,
+    all: Option<[&'static [u8]; switch::SETS]>,
     keys: Option<&'static [u8]>,
     playstation: Option<&'static [u8]>,
 }
@@ -377,8 +378,9 @@ fn redrawn(original: Box<[u8]>) -> Option<Copies> {
     }
     let (keys, playstation) = (keys.ok(), draw(Style::PlayStation).ok());
     let all = keys.zip(playstation).and_then(|(keys, playstation)| {
-        let all = |shown| switch::combine([&original, keys, playstation], shown).map(|all| -> &'static [u8] { Box::leak(all.into_boxed_slice()) });
-        Some([all(0)?, all(1)?, all(2)?])
+        let wheel = draw(Style::WheelKeys).unwrap_or(keys);
+        let all = |shown| switch::combine([&original, keys, playstation, wheel], shown).map(|all| -> &'static [u8] { Box::leak(all.into_boxed_slice()) });
+        Some([all(0)?, all(1)?, all(2)?, all(3)?])
     });
     let copies = Copies { all, keys, playstation };
     if let Copies { keys: None, playstation: None, .. } = copies {
@@ -458,9 +460,9 @@ fn serve(title: &Title, out: *mut UiString, name: UiString, memory: &InMemory) {
         tracing::info!(shown, load, "prompts: a movie of the title loads the button pictures");
     }
     let Some(movie) = (match (copies.all, shown) {
-        (Some(all), 0..=2) => Some(all[usize::from(shown)]),
+        (Some(all), 0..=3) => Some(all[usize::from(shown)]),
         (_, 0) => None,
-        (_, 1) => copies.keys,
+        (_, 1 | 3) => copies.keys,
         (_, _) => copies.playstation,
     }) else {
         return;

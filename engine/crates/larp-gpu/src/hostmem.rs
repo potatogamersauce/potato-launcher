@@ -214,10 +214,10 @@ static KINDS: Mutex<BTreeMap<usize, (Pool, Place, u64, String)>> = Mutex::new(BT
 
 /// The objects on the card by pool and kind, the `most` that take the most
 /// memory: "pool: kind, how many, MB". Empty without `LARP_CARD_TIMES`.
-pub(crate) fn largest_objects(most: usize) -> String {
+pub(crate) fn largest_objects(on: Place, most: usize) -> String {
     let mut kinds: BTreeMap<(&'static str, String), (u64, u64)> = BTreeMap::new();
     for (pool, place, bytes, what) in KINDS.lock().unwrap_or_else(|e| e.into_inner()).values() {
-        if *place == Place::Card {
+        if *place == on {
             let kind = kinds.entry((pool.name(), what.clone())).or_default();
             *kind = (kind.0 + 1, kind.1 + bytes);
         }

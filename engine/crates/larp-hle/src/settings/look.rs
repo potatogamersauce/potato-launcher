@@ -114,6 +114,7 @@ const LAYOUT: &[Page_] = &[
                 &[
                     "depth_of_field",
                     "distance_blur",
+                    "distance_haze",
                     "motion_blur",
                     "motion_blur_limit",
                     "motion_blur_scale",
@@ -154,7 +155,7 @@ const LAYOUT: &[Page_] = &[
             ("look.section.mouse", &["+sensitivity", "+invert_y", "+wheel_invert"]),
             ("look.section.camera", &["first_person", "+vehicle_auto_center"]),
             ("look.section.vehicle", &["*keyboard_driving"]),
-            ("look.section.pad", &["+controls", "+prompts", "+ds_triggers", "+ds_trigger_strength", "+ds_lightbar", "+ds_haptics", "+haptics_gain"]),
+            ("look.section.pad", &["+controls", "+prompts", "+ds_triggers", "+ds_trigger_strength", "+ds_lightbar", "+ds_haptics", "+haptics_gain", "+ds_speaker"]),
         ],
     ),
     (
@@ -178,6 +179,9 @@ const LAYOUT: &[Page_] = &[
 
 /// The sections of the title's own graphics values, and which one a key is in.
 const UNTESTED_TABS: [&str; 4] = ["look.tab.quality", "look.tab.shadows", "look.tab.textures", "look.tab.water"];
+
+/// The title keeps these values and never looks at them, so the menu does not offer them (the file still takes them).
+const IDLE: [&str; 4] = ["desired_fps", "graphics_quality_preset", "texture_quality", "sharpen_intensity"];
 
 fn untested_tab(key: &str) -> usize {
     if key.contains("shadow") || key.starts_with("rt_") {
@@ -271,7 +275,7 @@ fn tabs(s: &State) -> Vec<Tab> {
         .map(|(n, title)| Section {
             title,
             items: (0..s.opts.len())
-                .filter(|&o| s.opts[o].def.page == Page::Untested && untested_tab(s.opts[o].def.key) == n)
+                .filter(|&o| s.opts[o].def.page == Page::Untested && !IDLE.contains(&s.opts[o].def.key) && untested_tab(s.opts[o].def.key) == n)
                 .map(Item::Opt)
                 .collect(),
         })
@@ -954,6 +958,7 @@ fn view(s: &State) -> View {
                     | "ds_trigger_strength"
                     | "ds_lightbar"
                     | "haptics_gain"
+                    | "ds_speaker"
             ) || o.key.starts_with("panel_")
                 || (o.key == "ds_haptics" && crate::modules::gameinput::dualsense_haptics_live())
             {

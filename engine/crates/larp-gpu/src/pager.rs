@@ -1521,6 +1521,10 @@ const RELIEF: u64 = 1 << 30;
 /// the pool is more on the card, which costs frames.
 const RELIEF_CALM: u64 = 600;
 
+/// A step of the relief: at 12 to 16 frames a second steps of [`ELASTIC_STEP`] left a new scene of a mission
+/// refused for many frames (293 refusals in a minute, 2026-12-28), and its textures blurred.
+const RELIEF_STEP: u64 = 4 * ELASTIC_STEP;
+
 /// `LARP_STREAM_RELIEF=0`: a refused title stays refused, as before.
 fn relief() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1532,7 +1536,7 @@ fn relief() -> bool {
 fn relief_next(budget: u64, base: u64, most: u64, used: u64, refused: u64, calm: u64) -> u64 {
     let top = (base + RELIEF).min(most);
     if refused > 0 {
-        return if budget < top { (budget + ELASTIC_STEP).min(top) } else { budget };
+        return if budget < top { (budget + RELIEF_STEP).min(top) } else { budget };
     }
     if budget > base && calm >= RELIEF_CALM && !nearly_full(used, budget.saturating_sub(2 * ELASTIC_STEP)) {
         let floor = base.max(used.div_ceil(ELASTIC_STEP) * ELASTIC_STEP);
@@ -1892,7 +1896,7 @@ mod tests {
     fn a_refused_title_gets_room_whatever_the_card_has_and_gives_it_back_when_calm() {
         const MB: u64 = 1 << 20;
         let (base, most) = (3072 * MB, 3977 * MB);
-        assert_eq!(relief_next(base, base, most, base, 150, 0), base + ELASTIC_STEP);
+        assert_eq!(relief_next(base, base, most, base, 150, 0), base + RELIEF_STEP);
         // Never past the title's own, nor more than the relief over the lowered one.
         assert_eq!(relief_next(most, base, most, most, 150, 0), most);
         assert_eq!(relief_next(2200 * MB + RELIEF, 2200 * MB, most, 3200 * MB, 9, 0), 2200 * MB + RELIEF);

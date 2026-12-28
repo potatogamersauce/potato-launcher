@@ -33,9 +33,21 @@ pub fn hooked(base: usize, table: &'static RainFix) {
 }
 
 /// Whether the title plays a cutscene; false where its table is not known.
+///
+/// The byte alone is set from a mission's first scene to its end (Potato, 2026-12-27: until 5.0.6 the heavy scene guard
+/// stood aside for whole missions, 6,200 draws at 13 frames a second). In a scene another camera than the player's draws.
 pub(crate) fn in_cutscene() -> bool {
-    // SAFETY: a byte of the title's image, whose table this is; it only ever reads or writes it whole.
-    AT.get().is_some_and(|&(base, table)| unsafe { ((base + table.cutscene) as *const u8).read_volatile() } != 0)
+    // SAFETY: a byte and two aligned pointers of the title's image, whose table this is; it only ever reads or
+    // writes them whole, and what they point to is not looked at.
+    AT.get().is_some_and(|&(base, table)| unsafe {
+        let [drawing, own] = table.cameras.map(|at| ((base + at) as *const u64).read_volatile());
+        scene(((base + table.cutscene) as *const u8).read_volatile(), drawing, own)
+    })
+}
+
+/// [`in_cutscene`] of the byte, the camera director that draws and the player's own.
+const fn scene(byte: u8, drawing: u64, own: u64) -> bool {
+    byte != 0 && drawing != own
 }
 
 /// A weather type's size, and where in it what is.
@@ -343,6 +355,7 @@ mod tests {
         forced: [0x18, 0x1C],
         level: 0x20,
         cutscene: 0x25,
+        cameras: [0, 0],
         mission: 0x28,
     };
 
@@ -431,6 +444,13 @@ mod tests {
         f.put(TABLE.forced[1], 4);
         assert!((f.tick(true) - 0.8).abs() < 1e-6);
         assert_eq!(f.preset(4), f.preset(10));
+    }
+
+    #[test]
+    fn a_mission_played_with_the_own_camera_is_no_cutscene() {
+        assert!(scene(1, 0x1000, 0x2000));
+        assert!(!scene(1, 0x2000, 0x2000), "the mission goes on in the player's hands");
+        assert!(!scene(0, 0x1000, 0x2000), "a camera of its own outside missions");
     }
 
     #[test]

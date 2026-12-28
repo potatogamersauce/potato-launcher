@@ -2177,6 +2177,7 @@ const HOOKS: &[Hooks] = &[Hooks {
         forced: [0xAB4_6418, 0xAB4_61CC],
         level: 0x9E6_FFD0,
         cutscene: 0x9E4_0E38,
+        cameras: [0x98C_14E8, 0x99F_ECE8],
         mission: 0x856_E340,
     }),
     // ja +326h becomes nops.
@@ -2266,8 +2267,11 @@ pub struct RainFix {
     pub forced: [usize; 2],
     /// The level the rain is held at, below 0 for none.
     pub level: usize,
-    /// A byte that is not 0 in a cutscene.
+    /// A byte that is not 0 in a cutscene, and all through many a mission (scripts set it).
     pub cutscene: usize,
+    /// The pointer to the camera director that draws the picture, and to the one of the player's own camera: the
+    /// title's IS_GAMEPLAY_CAM_RENDERING says whether the two are the same. (Potato)
+    pub cameras: [usize; 2],
     /// The pointer to the mission's weather, whose second word is not 0 while it has one.
     pub mission: usize,
 }

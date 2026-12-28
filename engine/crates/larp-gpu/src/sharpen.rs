@@ -132,13 +132,27 @@ fn strength_and_speed() -> (f32, f32) {
     (whole * (1.0 - speed * (1.0 - moving_share())), speed)
 }
 
-/// What is ours in NIS: while the view moves (its first spare constant, 0 to 1) a pixel is not taken past the
+/// How much of the lone dots is taken away, in percent (`LARP_DESPECKLE`, 0 to 100, 100 unset). (Potato)
+fn despeckle() -> f32 {
+    static SHARE: OnceLock<f32> = OnceLock::new();
+    *SHARE.get_or_init(|| {
+        let asked = std::env::var("LARP_DESPECKLE").ok().and_then(|v| v.trim().parse::<f32>().ok());
+        asked.filter(|v| v.is_finite()).unwrap_or(100.0).clamp(0.0, 100.0) / 100.0
+    })
+}
+
+/// What is ours in NIS. First, lone dots go: the upscaler leaves single dark pixels along edges and in shadow,
+/// others in every frame, and the sharpening made them stand out as grain. A pixel darker than all but one of
+/// its eight neighbours takes their mean, as far as it stands out; one brighter than all of them in part, for a
+/// far lamp is a dot too. A line has two neighbours of its own kind and stays. (Its second spare constant.)
+/// Second, while the view moves (its first spare constant, 0 to 1), or with the first one on, a pixel is not taken past the
 /// darkest and brightest of its neighbourhood. Edges are as steep as before; single bright grains in a dark
 /// place, other ones in every frame, are not made brighter still. They crawled over the road in the shadow of
 /// a moving car (3.0 % of its pixels, 0.01 % without sharpening). (Potato)
 const USM: &str = "const NVF usmY = (dirUSM.x * w.x + dirUSM.y * w.y + dirUSM.z * w.z + dirUSM.w * w.w);";
 const USM_WITHIN: &str = "NVF usmY = (dirUSM.x * w.x + dirUSM.y * w.y + dirUSM.z * w.z + dirUSM.w * w.w);
         NVF nearLo = p[2][2], nearHi = p[2][2];
+        NVF lo1 = 1e9f, lo2 = 1e9f, hi1 = 0.0f;
         NIS_UNROLL
         for (NVI a = 1; a < 4; ++a)
         {
@@ -147,9 +161,19 @@ const USM_WITHIN: &str = "NVF usmY = (dirUSM.x * w.x + dirUSM.y * w.y + dirUSM.z
             {
                 nearLo = min(nearLo, p[a][b]);
                 nearHi = max(nearHi, p[a][b]);
+                const NVF one = p[a][b];
+                if (a != 2 || b != 2)
+                {
+                    lo2 = min(lo2, max(lo1, one));
+                    lo1 = min(lo1, one);
+                    hi1 = max(hi1, one);
+                }
             }
         }
-        usmY = lerp(usmY, clamp(usmY, nearLo - p[2][2], nearHi - p[2][2]), saturate(reserved0));";
+        const NVF dark = saturate(((lo2 - p[2][2]) / max(lo2, 1e-4f) - 0.06f) * 8.0f);
+        const NVF bright = 0.6f * saturate(((p[2][2] - hi1) / max(p[2][2], 1e-4f) - 0.10f) * 6.0f);
+        const NVF lone = max(dark, bright) * saturate(reserved1);
+        usmY = lerp(usmY, clamp(usmY, nearLo - p[2][2], nearHi - p[2][2]), saturate(max(reserved0, reserved1))) * (1.0f - lone);";
 
 #[cfg(test)]
 #[test]
@@ -173,9 +197,23 @@ fn the_view_is_still_moves_and_cuts() {
 fn our_limit_is_in_the_sharpening_shader() {
     assert_eq!(NIS_SCALER.matches(USM).count(), 1);
     for hdr in [false, true] {
-        assert_eq!(source(hdr).matches("saturate(reserved0)").count(), 1);
+        assert_eq!(source(hdr).matches("max(reserved0, reserved1)").count(), 1);
+        assert_eq!(source(hdr).matches("mean * 0.25f, lone").count(), 1);
     }
 }
+
+/// Where the pixel's colour is read, and with the mean of its neighbours in a lone dot's place. (Potato)
+const PIXEL: &str = "            const NVF4 orig = op;";
+const PIXEL_OR_MEAN: &str = "            if (lone > 0.0f)
+            {
+                const NVF2 px = NVF2(kSrcNormX, kSrcNormY);
+                NVF3 mean = NVTEX_SAMPLE(in_texture, samplerLinearClamp, coord + px * NVF2(-1.0f, -0.5f)).xyz;
+                mean += NVTEX_SAMPLE(in_texture, samplerLinearClamp, coord + px * NVF2(0.5f, -1.0f)).xyz;
+                mean += NVTEX_SAMPLE(in_texture, samplerLinearClamp, coord + px * NVF2(1.0f, 0.5f)).xyz;
+                mean += NVTEX_SAMPLE(in_texture, samplerLinearClamp, coord + px * NVF2(-0.5f, 1.0f)).xyz;
+                op.xyz = lerp(op.xyz, mean * 0.25f, lone);
+            }
+            const NVF4 orig = op;";
 
 const NIS_MAIN: &str = include_str!("nis/NIS_Main.hlsl");
 const NIS_SCALER: &str = include_str!("nis/NIS_Scaler.h");
@@ -287,6 +325,15 @@ fn config(sharpness: f32, width: u32, height: u32, hdr: bool) -> Config {
     }
 }
 
+/// NIS's header with what is ours in its sharpening, the last of its two filters.
+fn sharpen_part() -> String {
+    let text = NIS_SCALER.replacen(USM, USM_WITHIN, 1);
+    match text.rfind(PIXEL) {
+        Some(at) => format!("{}{PIXEL_OR_MEAN}{}", &text[..at], &text[at + PIXEL.len()..]),
+        None => text,
+    }
+}
+
 /// The shader's source: NIS's options ahead of its main file, its header
 /// in the place the main file includes it.
 fn source(hdr: bool) -> String {
@@ -296,7 +343,7 @@ fn source(hdr: bool) -> String {
         u8::from(hdr),
         u8::from(!hdr)
     );
-    options + &NIS_MAIN.replacen("#include \"NIS_Scaler.h\"", &NIS_SCALER.replacen(USM, USM_WITHIN, 1), 1)
+    options + &NIS_MAIN.replacen("#include \"NIS_Scaler.h\"", &sharpen_part(), 1)
 }
 
 /// What the pass records with: the heap of its views, the root signature,
@@ -526,7 +573,7 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, output: *m
     let Some(copy) = pass.copy(&host.device, &desc, hdr) else { return };
     let (width, height) = (desc.Width as u32, desc.Height);
     let mut constants = config(strength, width, height, hdr);
-    constants.reserved[0] = speed;
+    constants.reserved = [speed, despeckle()];
     let slot = pass.next.fetch_add(1, Relaxed) % (VIEWS / 2) * 2;
     let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + at) * pass.step) as usize };
     let read = D3D12_SHADER_RESOURCE_VIEW_DESC {

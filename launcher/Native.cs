@@ -52,6 +52,7 @@ static class Native
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint nearest);
     [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITOR i);
     [StructLayout(LayoutKind.Sequential)] struct MONITOR { public int Size; public RECT All, Work; public uint Flags; }
@@ -153,6 +154,7 @@ static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string dev, ref DEVMODE m, IntPtr w, uint flags, IntPtr p);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "ChangeDisplaySettingsExW")] static extern int ResetDisplay(string dev, IntPtr m, IntPtr w, uint flags, IntPtr p);
     /// How many lines the main screen shows; 0 when Windows does not say. On an upright screen the shorter side.
+    public static void ScreenSize(out int w, out int h) { var m = new DEVMODE(); m.size = (ushort)Marshal.SizeOf(typeof(DEVMODE)); w = h = 0; if (EnumDisplaySettingsW(null, -1, ref m)) { w = (int)Math.Max(m.width, m.height); h = (int)Math.Min(m.width, m.height); } }
     public static int ScreenHeight()
     {
         var m = new DEVMODE(); m.size = (ushort)Marshal.SizeOf(typeof(DEVMODE)); return EnumDisplaySettingsW(null, -1, ref m) ? (int)Math.Min(m.width, m.height) : 0;

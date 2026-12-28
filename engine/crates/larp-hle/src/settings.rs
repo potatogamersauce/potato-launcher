@@ -76,7 +76,22 @@ impl Opt {
 
     /// When a change takes effect in this run. One of the layer's own
     /// options does not go through the title's settings manager.
+    ///
+    /// What the title would take by a frame reset waits for the next start (Potato, 2026-12-28): made again on a card
+    /// of 4 GB, its targets, pools and passes left the game at 2-4 frames a second instead of 23-26 for the rest of
+    /// the run, with models missing, also after the option was put back. `LARP_RESET_LIVE=1`: at once, as before.
     fn when(&self, live: bool) -> When {
+        static AT_ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        match self.when_the_title_would(live) {
+            When::Reset if !*AT_ONCE.get_or_init(|| std::env::var("LARP_RESET_LIVE").is_ok_and(|v| v.trim() == "1")) => {
+                When::Start("changed during play it would slow the game down")
+            }
+            w => w,
+        }
+    }
+
+    /// [`Self::when`], with a frame reset where the title makes one.
+    fn when_the_title_would(&self, live: bool) -> When {
         match self.def.when {
             _ if matches!(self.def.target, Target::HudPlacement | Target::HudScale)
                 && larp_gpu::hud_layout::virtual_hud() =>
@@ -379,12 +394,12 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                 .iter()
                 .find(|c| c.text.eq_ignore_ascii_case(t))
                 .map(|c| c.value)
-                .or_else(|| t.parse::<u32>().ok().filter(|&n| n <= 7).map(f64::from))
+                .or_else(|| t.parse::<u32>().ok().filter(|&n| n <= 8).map(f64::from))
         }
         Target::FilterStrength => parse_scale_env(&text, 0.0, 1.0),
         Target::FilterVibrance => parse_scale_env(&text, -0.20, 0.40),
         Target::LightGlow => parse_scale_env(&text, 0.0, 1.0),
-        Target::DistanceBlur => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::DistanceBlur | Target::DistanceHaze => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         Target::FilterContrast => parse_scale_env(&text, -0.15, 0.25),
         Target::FilterSharpen => match text.trim() {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
@@ -399,6 +414,9 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         }
     }
 }
+
+/// Where the title keeps `frame_rate`: the layer needs it too, as the title never asks for more than 60 frames a second.
+const FRAME_RATE_AT: usize = 0x660;
 
 /// Gives the layer the value of one of its own options that takes effect
 /// while the title runs (`None`: its default); nothing for the others.
@@ -436,10 +454,11 @@ fn ours(target: Target, value: Option<f64>) {
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::DepthOfField => larp_gpu::dof::ask(value != Some(0.0)),
-        Target::ColorFilter => larp_gpu::planes::ask_color_filter(value.unwrap_or(0.0) as u32),
+        Target::ColorFilter => larp_gpu::planes::ask_color_filter(value.map(|v| v as u32)),
         Target::FilterStrength => larp_gpu::planes::ask_filter_strength(value.unwrap_or(1.0)),
         Target::FilterVibrance => larp_gpu::planes::ask_filter_vibrance(value.unwrap_or(0.0)),
         Target::DistanceBlur => larp_gpu::farblur::ask(value.unwrap_or(0.0)),
+        Target::DistanceHaze => larp_gpu::farblur::ask_haze(value.unwrap_or(0.0)),
         Target::LightGlow => crate::screenfx::set_glow(value.map_or(crate::screenfx::GLOW, |v| v as f32)),
         Target::FilterContrast => larp_gpu::planes::ask_filter_contrast(value.unwrap_or(0.0)),
         Target::FilterSharpen => larp_gpu::planes::ask_filter_sharpen(value.unwrap_or(0.0)),
@@ -450,6 +469,7 @@ fn ours(target: Target, value: Option<f64>) {
                 crate::screenfx::set(effect, value == Some(0.0));
             }
         }
+        Target::Field { at: FRAME_RATE_AT, .. } => larp_gpu::frame::ask_cap(value.map(|v| v as u32)),
         Target::Field { .. } | Target::OutputSize { .. } => {}
     }
 }
@@ -489,7 +509,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameGeneration => larp_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
         Target::Sharpening => larp_gpu::sharpen::status(),
-        Target::DistanceBlur => larp_gpu::farblur::status(),
+        Target::DistanceBlur | Target::DistanceHaze => larp_gpu::farblur::status(),
         Target::Exposure => larp_gpu::planes::exposure_status(),
         Target::HudPlacement | Target::HudScale => String::new(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
@@ -871,6 +891,32 @@ pub fn hooked(manager: &'static SettingsManager, live: bool) {
     }
 }
 
+/// A test script's `set <key> <value>` (`LARP_INPUT_SCRIPT`): the option changes as in the menu.
+pub(crate) fn script_set(key: &str, to: &str) {
+    let mut g = state();
+    let Some(s) = g.as_mut() else { return };
+    let Some(o) = s.opts.iter().position(|o| o.def.key == key) else {
+        println!("settings       script: no option `{key}`");
+        return;
+    };
+    let pick = s.opts[o].def.choices.iter().position(|c| c.text.eq_ignore_ascii_case(to));
+    if pick.is_none() && to != "default" {
+        println!("settings       script: {key} has no choice `{to}`");
+        return;
+    }
+    menu::change(s, o, pick);
+}
+
+/// A test script's `own`: each option's default, the title's own value or the layer's, and its choices.
+pub(crate) fn script_own() {
+    let g = state();
+    let Some(s) = g.as_ref() else { return };
+    for o in &s.opts {
+        let choices: Vec<&str> = o.def.choices.iter().map(|c| c.text).collect();
+        println!("settings       own: {} | {} | {:?} | {}", o.def.key, o.text(None), o.when(s.live), choices.join(","));
+    }
+}
+
 /// Whether the title's update's condition is hooked: a change made while
 /// the title runs takes effect at once, and [`asking`] (with the LOD
 /// scale's hold in it) runs every frame.
@@ -1097,6 +1143,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FilterVibrance
             | Target::LightGlow
             | Target::DistanceBlur
+            | Target::DistanceHaze
             | Target::FilterContrast
             | Target::FilterSharpen
             | Target::RayReconstruction
@@ -1157,6 +1204,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FilterVibrance
             | Target::LightGlow
             | Target::DistanceBlur
+            | Target::DistanceHaze
             | Target::FilterContrast
             | Target::FilterSharpen
             | Target::RayReconstruction
@@ -1168,7 +1216,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
 /// Whether the heavy scene guard (`crate::guard`) has a say in an option; one the environment
 /// fixes stays as it is.
 fn guard_minds(o: &Opt) -> bool {
-    o.env.is_none() && crate::guard::thinned(o.def.key, 0, 0.0).is_some()
+    o.env.is_none() && (crate::guard::thinned(o.def.key, 0, 0.0).is_some() || crate::guard::whole(o.def.key, 0.0, 0.0).is_some())
 }
 
 /// An option's value `written` as the heavy scene guard leaves it: unchanged at its step 0, and
@@ -1188,7 +1236,7 @@ fn guarded(o: &Opt, written: Option<f64>) -> Option<f64> {
         return written;
     }
     match written.or(o.title) {
-        Some(now) => crate::guard::thinned(o.def.key, step, now),
+        Some(now) => crate::guard::thinned(o.def.key, step, now).or(written),
         None => written,
     }
 }

@@ -17,6 +17,32 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::Interface;
 
 static HDR_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Whether Windows drives the window's screen in HDR, whatever the game presents.
+static HDR_SCREEN: AtomicBool = AtomicBool::new(false);
+
+/// Whether the screen the game is on runs in HDR (looked at when the swap chain is made or resized).
+pub fn hdr_screen() -> bool {
+    HDR_SCREEN.load(Ordering::Relaxed)
+}
+
+/// Looks through the screens of every card: on a laptop the screen belongs to the processor's graphics.
+fn look_at_screen(swap_chain: &IDXGISwapChain3) {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+    // SAFETY: plain queries of live objects.
+    let hdr = unsafe {
+        let monitor = swap_chain.GetHwnd().ok().map(|w| MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST));
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return };
+        (0..)
+            .map_while(|i| factory.EnumAdapters1(i).ok())
+            .flat_map(|card| (0..).map_while(move |i| card.EnumOutputs(i).ok()))
+            .filter_map(|o| o.cast::<IDXGIOutput6>().ok()?.GetDesc1().ok())
+            .any(|d| monitor.is_none_or(|m| m == d.Monitor) && d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+    };
+    if HDR_SCREEN.swap(hdr, Ordering::Relaxed) != hdr || !SAID.swap(true, Ordering::Relaxed) {
+        tracing::info!(hdr, "screen: Windows runs it in HDR or not (the OLED look is for screens without)");
+    }
+}
+static SAID: AtomicBool = AtomicBool::new(false);
 
 /// Whether HDR10 output was opted in via `LARP_HDR=1`.
 pub fn hdr_enabled() -> bool {
@@ -136,6 +162,7 @@ pub fn display_info() -> Option<[f32; 3]> {
 /// Configures the swap chain color space for HDR10 when `LARP_HDR=1` is active
 /// and the back buffer is 10-bit (`DXGI_FORMAT_R10G10B10A2_UNORM`).
 pub(crate) fn apply_swap_chain(swap_chain: &IDXGISwapChain3, format: DXGI_FORMAT) {
+    look_at_screen(swap_chain);
     let want_hdr = display_info().is_some() && format == DXGI_FORMAT_R10G10B10A2_UNORM;
     let cs = if want_hdr {
         DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020

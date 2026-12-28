@@ -130,6 +130,11 @@ pub fn set_dualsense_haptics_gain_db(db: f32) {
     haptics::set_gain_db(db);
 }
 
+/// Sets the DualSense speaker's level live, in percent (`"0"` is silent).
+pub fn set_dualsense_speaker(percent: &str) {
+    haptics::set_speaker(percent);
+}
+
 /// Updates the DualSense adaptive trigger effect intensity live from the F10 menu
 /// (`"strong"`, `"medium"`, `"weak"`, or `"off"`).
 pub fn set_dualsense_trigger_intensity(spec: &str) {
@@ -310,6 +315,8 @@ static ACTIVITY: PadActivity = PadActivity::new();
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InHand {
     Keyboard,
+    /// The keyboard and mouse, while they drive a car.
+    Wheel,
     Xbox,
     PlayStation,
 }
@@ -350,6 +357,26 @@ fn in_hand(pad: bool) {
     }
     CHANGED.store(at, Ordering::Relaxed);
     LAST_HANDS.store(now, Ordering::Relaxed);
+    tell_hands();
+}
+
+/// Whether the keys drive a car now ([`InHand::Wheel`]).
+static AT_THE_WHEEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Asked at every reading of the keyboard. The answer changes at most every second.
+fn at_the_wheel(on: bool) {
+    static CHANGED: AtomicU64 = AtomicU64::new(0);
+    if AT_THE_WHEEL.load(Ordering::Relaxed) == on || self::now().saturating_sub(CHANGED.load(Ordering::Relaxed)) < 1_000_000 {
+        return;
+    }
+    CHANGED.store(self::now(), Ordering::Relaxed);
+    AT_THE_WHEEL.store(on, Ordering::Relaxed);
+    if LAST_HANDS.load(Ordering::Relaxed) == 1 {
+        tell_hands();
+    }
+}
+
+fn tell_hands() {
     if HANDS.get().is_none() {
         return;
     }
@@ -360,6 +387,7 @@ fn in_hand(pad: bool) {
         let hand = match LAST_HANDS.load(Ordering::Relaxed) {
             2 if playstation::plugged_in() => InHand::PlayStation,
             2 => InHand::Xbox,
+            _ if AT_THE_WHEEL.load(Ordering::Relaxed) => InHand::Wheel,
             _ => InHand::Keyboard,
         };
         if let Some(changed) = HANDS.get() {

@@ -14,6 +14,8 @@
 //!   pilot's seat of a plane or helicopter the keys send the game's aircraft
 //!   pad inputs (WASD / numpad pitch and roll, Q / E / numpad yaw, ...);
 //!   [`seat`]'s `AircraftPilot` turns them on.
+//! - The vehicle camera turns back behind the vehicle only while a controller
+//!   is in hand; with the keyboard and mouse it stays where the player left it.
 //! - No vehicle camera auto-center (`controls.ini` `vehicle_auto_center = 0`,
 //!   or `LARP_VEHICLE_AUTO_CENTER=0`): the call to the follow camera's
 //!   auto-center update is hooked; while the player is in a vehicle the
@@ -87,6 +89,19 @@ const ENTITY_POOL_PED: usize = 0x0abb_e7d8;
 const GLOBAL_COMP_REGISTRY: usize = 0x0abb_f3b0;
 const GLOBAL_COMP_REG_STRIDE: usize = 0x238;
 const VEH_SEAT_COMP_SLOT_OFF: usize = 0x77;
+/// The vehicles' component table, as the peds'; component `0x0d` has a set of
+/// bits at `+0x680`, one for each tag of the title's tag list. The title asks it
+/// for `wheelchair` and leaves its own driving controls off there.
+/// The places and the check are from VODKA and Vodka Continued
+/// (`crates/larp-hle/src/vehicle.rs`, GPL-3.0).
+const VEH_COMP_STRIDE: usize = 0x0abb_dfe4;
+const VEH_COMP_MAP: usize = 0x0abb_dff0;
+const VEH_COMP_POOLS: usize = 0x0abb_e000;
+const VEH_COMP_TAGS: usize = 0x0d;
+const VEH_TAGS_OFF: u64 = 0x680;
+const TAG_LIST: usize = 0x0856_6280;
+/// The title's name hash of `wheelchair`.
+const TAG_WHEELCHAIR: u32 = 0xb9c8_d333;
 
 /// The image, once it is known to be build 1.0.2.1 and a feature is on (0: off).
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -115,19 +130,21 @@ pub fn auto_center_hook_active() -> bool {
     AC_HOOKED.load(Ordering::Relaxed)
 }
 
-fn should_bypass_auto_center_at(mode: AutoCenterMode, last_move_us: u64, now: u64) -> bool {
+/// `by_mouse`: the keyboard and mouse are in hand, at the wheel of something the mouse does not steer.
+fn should_bypass_auto_center_at(mode: AutoCenterMode, by_mouse: bool, last_move_us: u64, now: u64) -> bool {
     match mode {
         AutoCenterMode::Off => true,
-        AutoCenterMode::On => false,
+        AutoCenterMode::On => by_mouse,
         AutoCenterMode::Auto => {
             last_move_us != 0 && now.saturating_sub(last_move_us) < AUTO_CENTER_IDLE_DELAY_US
         }
     }
 }
 
-fn should_bypass_auto_center() -> bool {
+fn should_bypass_auto_center(seat: Seat) -> bool {
     let mode = AutoCenterMode::from_u8(AUTO_CENTER_MODE.load(Ordering::Relaxed));
-    should_bypass_auto_center_at(mode, LAST_MOUSE_MOVE_US.load(Ordering::Relaxed), now_us())
+    let by_mouse = seat != Seat::AircraftPilot && crate::modules::gameinput::pad_in_hand() == Some(false);
+    should_bypass_auto_center_at(mode, by_mouse, LAST_MOUSE_MOVE_US.load(Ordering::Relaxed), now_us())
 }
 
 /// Updates the live vehicle camera auto-center mode (used by `F10 -> Controls`).
@@ -198,12 +215,6 @@ pub fn keyboard_driving() -> bool {
 pub unsafe fn install(blake3_hex: &str, base: usize) {
     let driving = mouse::keyboard_driving_wanted();
     let ac_mode = mouse::vehicle_auto_center_mode();
-    let hook_auto_center = ac_mode != AutoCenterMode::On || crate::mousehook::active();
-    let weapon_read = mouse::weapon_read_wanted();
-    let flight_keys = mouse::flight_keys_wanted();
-    if !driving && !hook_auto_center && !weapon_read && !flight_keys {
-        return;
-    }
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
         tracing::warn!(
             "vehicle controls: not for this build, keyboard driving and the auto-center switch stay off"
@@ -218,10 +229,9 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
             "vehicle controls: keyboard driving on (W / S are gas / brake at the wheel)"
         );
     }
-    if hook_auto_center {
-        // SAFETY: the caller's promise.
-        unsafe { install_auto_center(base, ac_mode) };
-    }
+    // Always: with the setting on, it is the device in hand that decides.
+    // SAFETY: the caller's promise.
+    unsafe { install_auto_center(base, ac_mode) };
 }
 
 /// # Safety
@@ -286,7 +296,11 @@ unsafe extern "C" fn ac_returned(_rax: u64, slot: *mut u64) {
 /// The heading / pitch the auto-center at `ac` follows, when its update is
 /// to be bypassed (flag 0, the player in a vehicle).
 fn auto_center_state(ac: u64, flag: u64) -> Option<(f32, f32)> {
-    if !should_bypass_auto_center() || (flag & 0xff) != 0 || !ptr_ok(ac) || seat() == Seat::None {
+    if (flag & 0xff) != 0 || !ptr_ok(ac) {
+        return None;
+    }
+    let seat = seat();
+    if seat == Seat::None || !should_bypass_auto_center(seat) {
         return None;
     }
     // SAFETY: `ac + 0xd8` / `ac + 0xe0` hold pointers to the current heading
@@ -375,7 +389,11 @@ pub fn seat() -> Seat {
                 match vehicle_ped_is_in(base, player, handle) {
                     None => Seat::None,
                     Some(veh) if is_driver_of(base, veh, player) => {
-                        if is_aircraft(veh) {
+                        if has_tag(base, veh, TAG_WHEELCHAIR) {
+                            // Someone else pushes it: the player sits in the driver's seat, but
+                            // aims and shoots as on foot, and the gas key would be the shot.
+                            Seat::Passenger
+                        } else if is_aircraft(veh) {
                             Seat::AircraftPilot
                         } else {
                             Seat::Driver
@@ -629,6 +647,47 @@ unsafe fn is_driver_of(base: usize, veh: u64, player: u64) -> bool {
     }
 }
 
+/// Whether the title has `tag` on the vehicle; no when it cannot be told.
+///
+/// # Safety
+/// `base` is the 1.0.2.1 image (or a test arena with its slots); `veh` a checked vehicle.
+unsafe fn has_tag(base: usize, veh: u64, tag: u32) -> bool {
+    // SAFETY: the vehicle's handle, its tag component and the tag list, each pointer and size checked.
+    unsafe {
+        let handle = (((veh & !0x0f) + 0x9c) as *const u32).read_unaligned();
+        if handle & 0x003e_0000 != u32::from(ENTITY_TYPE_VEHICLE) << 17 {
+            return false;
+        }
+        let stride = ((base + VEH_COMP_STRIDE) as *const u32).read_unaligned() as usize;
+        let map = ((base + VEH_COMP_MAP) as *const u64).read_unaligned();
+        let pools = ((base + VEH_COMP_POOLS) as *const u64).read_unaligned();
+        let entity = (handle & INVALID_HANDLE_IDX) as usize;
+        let Some((comp, size)) = ecs_slot_ptr_with_size(entity, stride, map, pools, VEH_COMP_TAGS) else {
+            return false;
+        };
+        let list = ((base + TAG_LIST) as *const u64).read_unaligned();
+        if !ptr_ok(list) {
+            return false;
+        }
+        let table = ((list + 0x10) as *const u64).read_unaligned();
+        let bits = ((list + 0x3c) as *const i32).read_unaligned();
+        if !ptr_ok(table) || bits <= 0 {
+            return false;
+        }
+        let count = ((table + 0x14) as *const u32).read_unaligned();
+        let names = ((table + 0x18) as *const u64).read_unaligned();
+        if count > 8192 || !ptr_ok(names) {
+            return false;
+        }
+        let name = |i: &u32| ((names + u64::from(*i) * 4) as *const u32).read_unaligned() == tag;
+        let Some(bit) = (0..count).find(name).filter(|&bit| bit < bits as u32) else {
+            return false;
+        };
+        let word = VEH_TAGS_OFF + u64::from(bit / 32) * 4;
+        word + 4 <= size && ((comp + word) as *const u32).read_unaligned() >> (bit % 32) & 1 != 0
+    }
+}
+
 /// # Safety
 /// `veh` may be any value.
 unsafe fn is_aircraft(veh: u64) -> bool {
@@ -727,19 +786,22 @@ mod tests {
 
     #[test]
     fn auto_center_mode_delays_for_1_5s_and_cycles() {
-        assert!(!should_bypass_auto_center_at(AutoCenterMode::On, 100, 200));
-        assert!(should_bypass_auto_center_at(AutoCenterMode::Off, 0, 10_000_000));
+        assert!(!should_bypass_auto_center_at(AutoCenterMode::On, false, 100, 200), "a controller");
+        assert!(should_bypass_auto_center_at(AutoCenterMode::On, true, 0, 200), "the mouse");
+        assert!(should_bypass_auto_center_at(AutoCenterMode::Off, false, 0, 10_000_000));
         // Auto mode: no mouse motion yet -> allow centering.
-        assert!(!should_bypass_auto_center_at(AutoCenterMode::Auto, 0, 500_000));
+        assert!(!should_bypass_auto_center_at(AutoCenterMode::Auto, true, 0, 500_000));
         // Within 1.5 s of mouse motion -> hold camera free.
         assert!(should_bypass_auto_center_at(
             AutoCenterMode::Auto,
+            true,
             1_000_000,
             2_499_999
         ));
         // At/after 1.5 s idle -> smoothly auto-center.
         assert!(!should_bypass_auto_center_at(
             AutoCenterMode::Auto,
+            true,
             1_000_000,
             2_500_000
         ));
@@ -827,6 +889,48 @@ mod tests {
             assert_eq!(equipped_weapon_hash_in(base), Some(WEAPON_UNARMED_HASH));
             write_u32(&mut comp_pool, PED_WEAPON_HASH_OFF as usize, 0xd5dc_4865);
             assert_eq!(equipped_weapon_hash_in(base), Some(0xd5dc_4865));
+        }
+    }
+
+    #[test]
+    fn a_wheelchair_is_told_by_its_tag() {
+        let mut arena = vec![0u8; VEH_COMP_POOLS + 16];
+        let (entity, stride, slot, size) = (3usize, 0x10usize, 2u16, 0x700usize);
+        let mut veh = vec![0u128; 0x10];
+        // SAFETY: inside the vehicle's 256 bytes.
+        unsafe { veh.as_mut_ptr().cast::<u8>().add(0x9c).cast::<u32>().write_unaligned(0x0004_0000 | entity as u32) };
+        let veh = veh.as_ptr() as u64;
+        let mut map = vec![0xffffu16; (entity + 1) * stride];
+        map[entity * stride + VEH_COMP_TAGS] = slot;
+        let mut comps = vec![0u8; size * 3];
+        let mut pools = vec![0u64; stride * 2];
+        pools[VEH_COMP_TAGS * 2] = comps.as_ptr() as u64;
+        pools[VEH_COMP_TAGS * 2 + 1] = size as u64;
+        let mut names = vec![7u32; 40];
+        names[37] = TAG_WHEELCHAIR;
+        let (mut table, mut list) = (vec![0u8; 0x20], vec![0u8; 0x40]);
+        write_u32(&mut table, 0x14, names.len() as u32);
+        write_u64(&mut table, 0x18, names.as_ptr() as u64);
+        write_u64(&mut list, 0x10, table.as_ptr() as u64);
+        write_u32(&mut list, 0x3c, 64);
+        write_u32(&mut arena, VEH_COMP_STRIDE, stride as u32);
+        write_u64(&mut arena, VEH_COMP_MAP, map.as_ptr() as u64);
+        write_u64(&mut arena, VEH_COMP_POOLS, pools.as_ptr() as u64);
+        write_u64(&mut arena, TAG_LIST, list.as_ptr() as u64);
+        let base = arena.as_ptr() as usize;
+        let word = usize::from(slot) * size + VEH_TAGS_OFF as usize + 4;
+        // SAFETY: the arena has every slot `has_tag` reads.
+        unsafe {
+            assert!(!has_tag(base, veh, TAG_WHEELCHAIR), "a car");
+            write_u32(&mut comps, word, !(1 << 5));
+            assert!(!has_tag(base, veh, TAG_WHEELCHAIR), "a car with every other tag");
+            write_u32(&mut comps, word, 1 << 5);
+            assert!(has_tag(base, veh, TAG_WHEELCHAIR));
+            assert!(!has_tag(base, veh, 0x1234), "a tag the title does not have");
+            write_u32(&mut list, 0x3c, 37);
+            assert!(!has_tag(base, veh, TAG_WHEELCHAIR), "past the bits there are");
+            write_u64(&mut arena, TAG_LIST, 0);
+            assert!(!has_tag(base, veh, TAG_WHEELCHAIR), "no list yet");
         }
     }
 }

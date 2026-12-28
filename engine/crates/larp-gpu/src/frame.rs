@@ -14,7 +14,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
@@ -83,11 +83,45 @@ pub(crate) extern "system" fn set_interval(
     _period: u32,
     _flags: u32,
 ) -> HRESULT {
-    let interval = match length {
-        0 => SIXTIETH,
-        us => Duration::from_micros(u64::from(us)),
-    };
-    tracing::info!(?interval, "frame interval: asked by the title");
+    let interval = with_cap(length, CAP.load(Ordering::Relaxed), current() <= CAP_UNTIL.load(Ordering::Relaxed));
+    tracing::info!(?interval, asked_us = length, "frame interval: asked by the title");
+    begin_interval(interval);
+    S_OK
+}
+
+/// The player's frame-rate cap in frames a second (0: none given) and the frame up to which it stands alone: the
+/// title asks for its former interval once more just after a change.
+static CAP: AtomicU32 = AtomicU32::new(0);
+static CAP_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// The player chose a cap. It counts at once.
+pub fn ask_cap(fps: Option<u32>) {
+    let fps = fps.unwrap_or(0);
+    if CAP.swap(fps, Ordering::Relaxed) == fps || fps == 0 {
+        return;
+    }
+    CAP_UNTIL.store(current() + 10, Ordering::Relaxed);
+    begin_interval(interval_of(fps));
+    tracing::info!(fps, "frame interval: the player's cap");
+}
+
+fn interval_of(fps: u32) -> Duration {
+    Duration::from_nanos(1_000_000_000 / u64::from(fps.max(1)))
+}
+
+/// The interval for one the title asked for. It never asks for less than a sixtieth, so that one stands for any
+/// cap from 60 up; a slower one (a cutscene at 30) is its own wish and is kept. The rule is vodka-continued's (GPL-3.0).
+fn with_cap(asked_us: u32, cap: u32, changed: bool) -> Duration {
+    let asked = if asked_us == 0 { SIXTIETH } else { Duration::from_micros(u64::from(asked_us)) };
+    match (cap, asked_us) {
+        (0, _) => asked,
+        (fps, 0 | 16_666 | 16_667) => interval_of(fps),
+        (fps, _) if changed => interval_of(fps),
+        (fps, _) => asked.max(interval_of(fps)),
+    }
+}
+
+fn begin_interval(interval: Duration) {
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
         .iter()
@@ -99,7 +133,6 @@ pub(crate) extern "system" fn set_interval(
         interval,
         first,
     });
-    S_OK
 }
 
 /// Device method: events are scheduled at every tick.
@@ -244,6 +277,17 @@ pub(crate) extern "system" fn statistics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cap_above_sixty_stands_for_the_titles_sixtieth_only() {
+        let us = |a, cap, changed| with_cap(a, cap, changed).as_micros();
+        assert_eq!(us(16_667, 0, false), 16_667);
+        assert_eq!(us(16_667, 144, false), 6_944);
+        assert_eq!(us(16_666, 1000, false), 1_000);
+        assert_eq!(us(16_667, 40, false), 25_000);
+        assert_eq!(us(33_333, 144, false), 33_333); // a cutscene at 30
+        assert_eq!(us(33_333, 144, true), 6_944); // the former interval, asked for once more after a change
+    }
 
     #[test]
     fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {

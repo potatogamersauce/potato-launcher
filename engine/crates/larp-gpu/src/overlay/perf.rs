@@ -153,12 +153,19 @@ pub(super) fn generation() -> (u32, &'static str, bool, bool) {
     match crate::dlssfg::running() {
         Some(g) => (
             crate::dlssfg::generated_each() + 1,
-            g.name(),
+            // ANR answers in DLSS's place (Potato's launcher says so).
+            if matches!(g, crate::dlssfg::Generator::Dlss) && anr() { "ANR" } else { g.name() },
             matches!(g, crate::dlssfg::Generator::Fsr | crate::dlssfg::Generator::Ditto),
             false,
         ),
         None => (0, "", false, false),
     }
+}
+
+/// `LARP_ANR_ANSWERS=1`: what the title's DLSS frame generation is answered by in this run.
+fn anr() -> bool {
+    static ANR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ANR.get_or_init(|| std::env::var("LARP_ANR_ANSWERS").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// Swap chain presents so far, on either path (the title's frames, and
@@ -349,15 +356,23 @@ mod sampler {
     const ROW_LEAST: u64 = 64 << 20;
 
     /// What holds the card's memory, largest first: the layer's pools, the free space of its
-    /// heaps, and the part of `used` no pool names; the small ones together at the end.
+    /// heaps, and the part of `used` no pool names; the small ones together at the end. Ray
+    /// tracing and frame generation always have a row of their own, however little they hold.
     fn held(used: u64) -> Vec<(String, u64, [u8; 3])> {
         let a = crate::hostmem::now();
         let mut parts: Vec<(&str, u64, [u8; 3])> =
             a.largest(Place::Card).into_iter().map(|(p, bytes)| (p.name(), bytes, colour(p))).collect();
+        let always = [Pool::RayTracing, Pool::FrameGen].map(|p| (p.name(), 0, colour(p)));
+        for pool in always {
+            if !parts.iter().any(|p| p.0 == pool.0) {
+                parts.push(pool);
+            }
+        }
+        let shown = |p: &(&str, u64, [u8; 3])| p.1 >= ROW_LEAST || always.iter().any(|a| a.0 == p.0);
         parts.push((larp_core::i18n::text("perf.heaps_free"), a.free[Place::Card as usize], FREE));
         parts.push((larp_core::i18n::text("perf.unnamed_vram"), used.saturating_sub(a.total(Place::Card)), UNNAMED));
-        let small: u64 = parts.iter().filter(|p| p.1 < ROW_LEAST).map(|p| p.1).sum();
-        parts.retain(|p| p.1 >= ROW_LEAST);
+        let small: u64 = parts.iter().filter(|p| !shown(p)).map(|p| p.1).sum();
+        parts.retain(shown);
         parts.sort_by_key(|&(_, bytes, _)| std::cmp::Reverse(bytes));
         if small > 0 {
             parts.push((larp_core::i18n::text("perf.smaller_pools"), small, OTHER));
@@ -478,7 +493,7 @@ mod sampler {
                 .and_then(|h| h.adapter_description_and_memory())
                 .map(|(name, mem)| compact_gpu_name(&name, mem))
                 .unwrap_or_else(|| "GPU".to_owned());
-            vec![format!("{}  ·  {}", query_cpu_name(), query_ram_label()), card]
+            vec![card, format!("{}  ·  {}", query_cpu_name(), query_ram_label())]
         })
     }
 
@@ -537,6 +552,14 @@ mod sampler {
                 shaders: made + loaded,
                 shaders_left: waiting,
                 machine: machine().to_vec(),
+                later: if super::anr() { None } else { crate::dlssfg::after_restart() },
+                sizes: {
+                    let out = super::super::output();
+                    let by = crate::dlss::upscaler_name();
+                    let (w, h) = by.map_or((out.0 as i32, out.1 as i32), |_| crate::dlss::render_size(out.0 as i32, out.1 as i32));
+                    Some((by, (w as u32, h as u32), out))
+                },
+                sensors: super::super::sensors::latest(),
             }
         }
     }

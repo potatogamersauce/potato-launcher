@@ -9,7 +9,7 @@
 //! there is put back. A short black cut, as when the title changes view.
 //! The hook: `apps/larp` `hooks.rs` `first_person`.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 const FIRST_PERSON: u32 = 2;
 
@@ -18,9 +18,27 @@ static ON: AtomicBool = AtomicBool::new(false);
 static HELD: AtomicBool = AtomicBool::new(false);
 static SAVED: AtomicU32 = AtomicU32::new(0);
 
+/// When the view was last switched, in ms of [`clock`]; 0: never.
+static SWITCHED: AtomicU64 = AtomicU64::new(0);
+
+fn clock() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+}
+
 /// The option's value (`crate::settings`).
 pub fn set(on: bool) {
-    ON.store(on, Ordering::Release);
+    if ON.swap(on, Ordering::AcqRel) != on {
+        SWITCHED.store(clock(), Ordering::Release);
+    }
+}
+
+/// The ms since first person was left while playing, if it is off after
+/// having been on: the title plays a splash of water with that
+/// (`crate::modules::gameinput::haptics`).
+pub fn since_left_ms() -> Option<u64> {
+    let at = SWITCHED.load(Ordering::Acquire);
+    (at != 0 && !on()).then(|| clock().saturating_sub(at))
 }
 
 pub fn on() -> bool {

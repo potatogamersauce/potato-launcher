@@ -41,7 +41,7 @@ mod pad_cursor;
 #[cfg(windows)]
 pub(crate) use pad_cursor::{on_controller_gesture, on_settings_opened};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlsMode {
     Auto,
     Mnk,
@@ -110,7 +110,7 @@ const DEFAULT_WALK_SCALE: f32 = 0.4;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum AutoCenterMode {
-    /// Stock title behavior: auto-center vehicle camera normally.
+    /// The title's auto-center with a controller in hand; none with the keyboard and mouse.
     #[default]
     On = 0,
     /// Hold camera free for 1.5 s after mouse motion, then auto-center smoothly.
@@ -238,6 +238,18 @@ fn step_trigger_levels(s: &mut TriggerLevels, dirs: (i32, i32), now: Instant, sw
     s.left = move_trigger_level(s.left, dirs.0, dt, swing_ms);
     s.right = move_trigger_level(s.right, dirs.1, dt, swing_ms);
     (s.left, s.right)
+}
+
+/// The triggers of the safe's drill: a mouse button held presses its trigger harder, let go less, so the
+/// pressure in between can be kept.
+static DRILL_LEVELS: Mutex<TriggerLevels> = Mutex::new(TRIGGERS_RELEASED);
+/// How long the drill's triggers take from released to fully pressed.
+const DRILL_SWING_MS: f32 = 1250.0;
+
+/// This poll's (left, right) levels of the drill's triggers, `held` their buttons.
+fn drill_levels(s: &mut TriggerLevels, held: (bool, bool), now: Instant) -> (f32, f32) {
+    let dir = |held| if held { 1 } else { -1 };
+    step_trigger_levels(s, (dir(held.0), dir(held.1)), now, DRILL_SWING_MS)
 }
 
 /// This poll's (left, right) trigger levels of the analog trigger keys.
@@ -454,8 +466,8 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta {
         key: "horn",
         aliases: &[],
-        label: "Horn (in vehicle)",
-        about: "Hold to sound the horn while driving (presses LS; needs keyboard_driving). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        label: "Horn / nitro (in vehicle)",
+        about: "Hold to sound the horn while driving, or for nitro in cars that have it (presses LS; needs keyboard_driving). Replaces that key's on-foot action in a vehicle. Unbound by default.",
         default_text: "none",
     },
     ControlMeta {
@@ -2112,6 +2124,37 @@ pub fn bound_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
     bound_keys_of(&cfg)
 }
 
+/// [`bound_keys`] at the wheel, where some keys do something else ([`apply_driving_overrides`], `eval_buttons`).
+pub fn wheel_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    let cfg = load_config();
+    wheel_keys_of(&cfg)
+}
+
+fn wheel_keys_of(cfg: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    use larp_core::pad::PadControl as C;
+    let mut all = bound_keys_of(cfg);
+    let hand = [cfg.handbrake_vk];
+    let own = [&hand[..], &cfg.horn_vks, &cfg.headlights_vks, &cfg.radio_vks].concat();
+    for (control, keys) in &mut all {
+        // These keys do their own thing at the wheel, and none of what they do on foot.
+        let foot = keys.iter().copied().filter(|vk| !own.contains(vk)).collect::<Vec<u8>>();
+        let first: Vec<u8> = match control {
+            C::A => hand.to_vec(),
+            C::B => cfg.headlights_vks.clone(),
+            C::LeftStick => cfg.horn_vks.clone(),
+            C::Left => cfg.radio_vks.clone(),
+            C::LeftTrigger => cfg.move_down.clone(),
+            C::RightTrigger => cfg.move_up.clone(),
+            C::RightShoulder => vec![0x01],
+            C::LeftStickUp => vec![0x10],
+            C::LeftStickDown => vec![0x11],
+            _ => Vec::new(),
+        };
+        *keys = first.into_iter().filter(|&vk| vk != 0).chain(foot).collect();
+    }
+    all
+}
+
 fn bound_keys_of(cfg: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
     use larp_core::pad::PadControl as C;
     // Virtual keys of the mouse buttons, as `prompts::key_label` names them.
@@ -3362,6 +3405,26 @@ fn normalize_unit_circle(x: f32, y: f32) -> (f32, f32) {
     if len > 1.0 { (x / len, y / len) } else { (x, y) }
 }
 
+/// Where the move keys' stick is in a minigame, and when that was (microseconds).
+static GLIDE: Mutex<Option<((f32, f32), u64)>> = Mutex::new(None);
+/// How long that stick takes from the middle to the rim.
+const GLIDE_US: f32 = 70_000.0;
+
+/// In a minigame the move keys lead the stick there as a thumb does, through what lies between: minigames
+/// that watch it turn would miss the jump of a key. Elsewhere it is there at once.
+fn glide(at: &mut Option<((f32, f32), u64)>, on: bool, to: (f32, f32), now: u64) -> (f32, f32) {
+    if !on {
+        *at = None;
+        return to;
+    }
+    let ((x, y), before) = at.unwrap_or((to, now));
+    let (dx, dy) = (to.0 - x, to.1 - y);
+    let (way, step) = (dx.hypot(dy), now.saturating_sub(before) as f32 / GLIDE_US);
+    let place = if way <= step { to } else { (x + dx / way * step, y + dy / way * step) };
+    *at = Some((place, now));
+    place
+}
+
 fn driving_active(
     keyboard_driving: bool,
     seat: crate::vehicle::Seat,
@@ -3714,7 +3777,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     } else {
         crate::vehicle::Seat::None
     };
-    let driving = driving_active(crate::vehicle::keyboard_driving(), seat, hud_menu);
+    // A minigame that asks for the left stick has the move keys whole, in a car's seat too: there W and S
+    // are gas and brake otherwise, and the stick would only go left and right.
+    let left_asked = crate::scriptstick::left_asked() || crate::minigame::left_stick();
+    let driving = !left_asked && driving_active(crate::vehicle::keyboard_driving(), seat, hud_menu);
+    super::at_the_wheel(seat == crate::vehicle::Seat::Driver && crate::vehicle::keyboard_driving());
     let flying = !hud_menu.blocks_vehicle_overrides()
         && cfg.flight.any()
         && seat == crate::vehicle::Seat::AircraftPilot;
@@ -3738,7 +3805,8 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         && !flight_mouse
         && !left_drag_held
         && hud_menu == crate::mousehook::HudMenuState::Closed
-        && crate::scriptstick::stick_asked();
+        && (crate::scriptstick::stick_asked()
+            || crate::minigame::right_stick());
     let right_drag_held =
         drag_ok && (script_stick || any_bound_vk_held(keys, mb, &cfg.right_drag_vks));
     // The mouse is on a stick now, not the direct camera.
@@ -3815,6 +3883,14 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         buttons &= !(UP | DOWN);
         left_x = 0.0;
         (left_trigger, right_trigger) = analog_trigger_levels(&cfg, keys, mb);
+    } else {
+        let mut levels = DRILL_LEVELS.lock().unwrap_or_else(|e| e.into_inner());
+        if crate::minigame::drill() {
+            (left_trigger, right_trigger) =
+                drill_levels(&mut levels, (left_trigger > 0.5, right_trigger > 0.5), Instant::now());
+        } else {
+            *levels = TRIGGERS_RELEASED;
+        }
     }
 
     // The world map's clicks (`crate::mapmouse`): short presses of A, B, X,
@@ -3895,6 +3971,14 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         };
         (left_x, left_y) = walk_stick(left_x, left_y, scale);
     }
+    if !flying {
+        // Two move keys reach as far as a stick does, not into the square's corner.
+        (left_x, left_y) = normalize_unit_circle(left_x, left_y);
+    }
+    {
+        let mut at = GLIDE.lock().unwrap_or_else(|e| e.into_inner());
+        (left_x, left_y) = glide(&mut at, left_asked, (left_x, left_y), super::now());
+    }
     if let Some(l) = left_drag {
         (left_x, left_y) = l;
     }
@@ -3932,6 +4016,20 @@ mod tests {
             virtual_key: vk,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_drills_triggers_follow_how_long_a_button_is_held() {
+        let (mut s, t) = (TRIGGERS_RELEASED, Instant::now());
+        let at = |ms| t + std::time::Duration::from_millis(ms);
+        assert_eq!(drill_levels(&mut s, (true, false), t), (0.0, 0.0));
+        let mut now = (0.0, 0.0);
+        for ms in (50..=500).step_by(50) {
+            now = drill_levels(&mut s, (true, false), at(ms));
+        }
+        assert!((now.0 - 0.4).abs() < 0.01 && now.1 == 0.0, "{now:?}");
+        let less = drill_levels(&mut s, (false, true), at(550));
+        assert!(less.0 < now.0 && less.0 > 0.3 && less.1 > 0.0, "{less:?}");
     }
 
     #[test]
@@ -4529,6 +4627,25 @@ mod tests {
     }
 
     #[test]
+    fn at_the_wheel_the_prompts_name_the_keys_that_drive() {
+        use larp_core::pad::PadControl as C;
+        let mut cfg = default_bindings();
+        cfg.horn_vks = vec![b'E'];
+        cfg.radio_vks = vec![b'Q'];
+        cfg.headlights_vks = vec![b'H'];
+        let at = wheel_keys_of(&cfg);
+        assert_eq!(keys_of(&at, C::RightTrigger)[0], b'W');
+        assert_eq!(keys_of(&at, C::LeftTrigger)[0], b'S');
+        assert_eq!(keys_of(&at, C::RightShoulder)[0], 0x01);
+        assert_eq!(keys_of(&at, C::A)[0], 0x20);
+        assert_eq!(keys_of(&at, C::LeftStick)[0], b'E');
+        assert_eq!(keys_of(&at, C::Left)[0], b'Q');
+        assert_eq!(keys_of(&at, C::B)[0], b'H');
+        assert_eq!(keys_of(&at, C::Y), vec![b'F'], "getting out stays");
+        assert!(!keys_of(&at, C::Right).contains(&b'E'), "the horn's key does nothing else");
+    }
+
+    #[test]
     fn a_key_bound_twice_to_one_control_is_listed_once() {
         use larp_core::pad::PadControl as C;
         let mut cfg = default_bindings();
@@ -4926,6 +5043,25 @@ mod tests {
         // Flying with a fire key: Space does not also jump, and Mouse4 is not LB.
         assert_eq!(fly(&b, &[ks(0x20)], 0).0, RIGHT_SHOULDER);
         assert_eq!(fly(&b, &[], MB_X1).0, RIGHT_SHOULDER);
+    }
+
+    /// Two move keys lead the left stick into each corner, no further than a stick goes; in a minigame it
+    /// moves there through the places between. (Potato)
+    #[test]
+    fn two_move_keys_are_a_stick_in_the_corner() {
+        for (x, y) in [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            let (a, b) = normalize_unit_circle(x, y);
+            assert!((a.hypot(b) - 1.0).abs() < 1e-5 && a.signum() == x.signum() && b.signum() == y.signum());
+            assert!((a.abs() - b.abs()).abs() < 1e-6, "just between the two");
+        }
+        let mut at = None;
+        assert_eq!(glide(&mut at, false, (1.0, 0.0), 0), (1.0, 0.0), "at once outside a minigame");
+        assert_eq!(glide(&mut at, true, (0.0, 1.0), 0), (0.0, 1.0));
+        let corner = normalize_unit_circle(1.0, 1.0);
+        let between = glide(&mut at, true, corner, 20_000);
+        assert!(between.0 > 0.1 && between.0 < corner.0 && between.1 > corner.1, "{between:?}");
+        assert_eq!(glide(&mut at, true, corner, 200_000), corner, "and stays there");
+        assert_eq!(glide(&mut at, true, corner, 210_000), corner);
     }
 
     /// A minigame with both hands: the mouse is the right stick while the move keys, a button key and a

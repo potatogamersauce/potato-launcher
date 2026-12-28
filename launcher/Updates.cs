@@ -32,8 +32,8 @@ class Release
         }
         return all.Where(r => r.Setup != null && new Version(r.Version) < new Version(App.Version) && new Version(r.Version) >= new Version(5, 0, 1)).OrderByDescending(r => new Version(r.Version)).ToList();
     }
-    static T Parse<T>(string text) { return new JavaScriptSerializer { MaxJsonLength = 8 << 20 }.Deserialize<T>(text); }
-    static string Ask(string url)
+    internal static T Parse<T>(string text) { return new JavaScriptSerializer { MaxJsonLength = 8 << 20 }.Deserialize<T>(text); }
+    internal static string Ask(string url)
     {
         ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; var q = WebRequest.Create(url); q.Timeout = 15000;
         var w = q as HttpWebRequest; if (w != null) { w.UserAgent = "Potato"; w.Accept = "application/vnd.github+json"; w.ReadWriteTimeout = 15000; }

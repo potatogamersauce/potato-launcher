@@ -148,8 +148,8 @@ static class Reasons
     }
     static string Lost()
     {
-        var c = Hardware.Best(); string s = "Windows restarted the graphics driver, and the game cannot go on after that. What helps: turn off overclocking and undervolting of the card, close programs that draw over the game, ";
-        if (c != null && c.Nvidia) return s + "and press \"Set to 1 GB\" for NVIDIA shader memory on the System check page. If it began with a new driver, go back to the one before.";
-        return s + "and turn off frame generation to test. If it began with a new driver, prepare the shaders again in Setup or go back to the driver before.";
+        var c = Hardware.Best(); string s = "Windows restarted the graphics driver, and the game cannot go on after that. What helps: turn off overclocking and undervolting of the card, close programs that draw over the game, make the Windows page file larger (40 GB or more, one player reports that this ended it), ";
+        if (c != null && c.Nvidia) return s + "and press \"Set to 1 GB\" for NVIDIA shader memory on the System check page. If it began with a new driver, go back to the one before. If it still happens, give the driver more time on the same page.";
+        return s + "close the browser and recorders to free video memory, and try " + (c != null && c.Gb < 5.2 ? "the mode Performance and " : "") + "frame generation off. On the System check page, give the driver more time. If it began with a new driver, go back to the one before.";
     }
 }

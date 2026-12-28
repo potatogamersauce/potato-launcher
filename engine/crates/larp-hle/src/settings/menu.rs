@@ -906,6 +906,8 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
             .to_owned()
         }
         w @ (When::Now | When::Reset) => {
+            // The layer keeps the frame-rate cap beside the title; for the other fields this does nothing.
+            super::ours(def.target, to.map(|i| def.choices[i].value));
             opt.queued = Some(to);
             QUEUED.store(true, std::sync::atomic::Ordering::Release);
             if w == When::Now {

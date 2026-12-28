@@ -68,11 +68,13 @@ class Runner
         if (mods == "" || NoMods) env["LARP_NO_MODS"] = "1"; else env["LARP_MODS_DIR"] = App.Full(mods);
         var owned = App.AddOns.Where(a => App.Get("potato", a.Key, "1") == "1").Select(a => a.Value).ToArray(); if (owned.Length > 0) env["LARP_OWNED"] = string.Join(",", owned);
         string keys = App.KeysFile(mode); if (File.Exists(keys)) env["LARP_CONTROLS_INI"] = keys;
+        if (Hardware.Chosen != "") env["LARP_CARD"] = Hardware.Chosen; // the card the player picked on the Play page
         if (App.NoRays(mode)) env["LARP_RT_OFF"] = "1"; // SoftwareRTMode
         // Below this many frames a second far and small things are thinned until the scene is light again.
         string floor = App.Get("game", "keep_fps", "auto"); env["LARP_FLOOR_FPS"] = floor != "auto" ? floor : mode == "high" ? "22" : mode == "ultra" ? "28" : mode == "performance" ? "20" : "18";
         string own = GameSettings.Own(); if (own != "") env["LARP_OWN_CHOICES"] = own; // the player's own values stay as they are
-        env["LARP_RESTART_FILE"] = AgainFile; env["LARP_ONLY_DRAWN"] = "1";
+        if (Radeon.Safe) { env["LARP_NO_LIVE_QUADS"] = "1"; env["LARP_LOOP_REPORT"] = "0"; } // the second keeps these shaders apart from the others
+        env["LARP_FAULT_ADDRESS"] = "1"; env["LARP_RESTART_FILE"] = AgainFile; env["LARP_ONLY_DRAWN"] = "1";
 
         // XeSS frame generation is chosen before the engine reads settings.ini. Off Intel's cards it makes only 2x: from 3x on the engine's own generator (MVFG) does it.
         var ini = IniFile.Load(GameSettings.FilePath, false); string fg = ini.Get(null, "frame_generation") ?? "off";
@@ -82,7 +84,7 @@ class Runner
         foreach (var kv in App.Config.Items("fast").Concat(App.Config.Items(mode)))
             if (Regex.IsMatch(kv.Key, "^(LARP|MIMALLOC)_")) { if (kv.Value == "") env.Remove(kv.Key); else env[kv.Key] = kv.Value; }
         env.Remove("LARP_ANR");
-        if (Parts.AnrOn && !Parts.AnrMissing && fg != "off") { env["LARP_OPTISCALER"] = "1"; env["LARP_OPTISCALER_PATH"] = Parts.AnrDir; env["LARP_FRAME_GENERATOR"] = "dlss"; env["LARP_XESS_FG"] = "off"; env.Remove("LARP_STREAMLINE_DIR"); } // ANR answers the game's DLSS frame generation
+        if (Parts.AnrOn && !Parts.AnrMissing && fg != "off") { env["LARP_OPTISCALER"] = "1"; env["LARP_OPTISCALER_PATH"] = Parts.AnrDir; env["LARP_FRAME_GENERATOR"] = "dlss"; env["LARP_ANR_ANSWERS"] = "1"; env["LARP_XESS_FG"] = "off"; env.Remove("LARP_STREAMLINE_DIR"); } // ANR answers the game's DLSS frame generation
         env.Remove("LARP_TWINS_LOW"); // a setting until 5.0.4: it halved the frame rate on 4 GB cards once the map had been open
         return env;
     }
@@ -116,7 +118,7 @@ class Runner
                 ModsSuspected = mods && !shortOf && (mod != null || ExitCode == Stopped);
                 if (ModsSuspected) wrong += mod != null ? " The mod " + mod + " was part of it." : " Mods that change the game while it runs can cause this.";
             }
-            if (wrong != null) { string why = Reasons.Of(ExitCode, known, LogPath); if (why != null) { wrong += " " + why; ModsSuspected = false; App.Log("reason: " + why); } }
+            if (wrong != null) { string why = Reasons.Of(ExitCode, known, LogPath); if (why != null) { wrong += " " + why; ModsSuspected = false; App.Log("reason: " + why); } if (Radeon.Crashed(ExitCode)) wrong += " Potato has now turned on its safer shaders for Radeon cards. They are prepared once, before the next start."; }
             NoMods = false;
             var e = Ended; if (e != null) e(this, wrong);
         }) { IsBackground = true, Name = "game" }.Start();
@@ -189,6 +191,25 @@ class Runner
     public void Kill() { Killed = true; try { Process.GetProcessById(ProcessId).Kill(); } catch { } }
 }
 
+/// AMD's Radeon cards: a form of the game's shaders without a step their driver was found to be reset by when the world is
+/// entered. New players start with it. Who has shaders already and no crash keeps them, and gets it after the first such crash.
+static class Radeon
+{
+    public static bool Here { get { var c = Hardware.Best(); return c != null && c.Amd; } }
+    public static bool Safe
+    {
+        get
+        {
+            if (!Here) return false; string v = App.Get("potato", "radeon_safe", "");
+            if (v == "") { bool old = App.Modes.Any(m => Directory.Exists(App.CacheDir(m)) && Directory.GetFiles(App.CacheDir(m), "prepared*.txt").Length > 0); v = old ? "0" : "1"; App.Put("potato", "radeon_safe", v); App.Log("safer shaders for Radeon: " + v); }
+            return v == "1";
+        }
+    }
+    public static void Set(bool on) { App.Put("potato", "radeon_safe", on ? "1" : "0"); }
+    /// After the game ended with `code`: turned on by a driver reset, once.
+    public static bool Crashed(uint code) { if (code < 0x887A0005 || code > 0x887A0007 || !Here || Safe) return false; Set(true); App.Log("safer shaders for Radeon: on, after a driver reset"); return true; }
+}
+
 /// Preparing shaders. All modes share the compiled files; what the game really draws with is on a list, and Potato comes with
 /// one to start from, so that a new player does not wait for the many shaders the game makes and never uses.
 class Shaders
@@ -201,7 +222,7 @@ class Shaders
     {
         var f = new FileInfo(App.EngineExe(mode)); if (!f.Exists) return ""; string id = Path.Combine(f.DirectoryName, "shaders.id"), own = Path.Combine(f.DirectoryName, "shaders-no-rays.id");
         if (App.Store(mode) == "performance" && File.Exists(own)) id = own; // the mode without ray tracing draws with shaders of its own
-        try { if (File.Exists(id)) return "id " + File.ReadAllText(id).Trim() + " " + App.Console; } catch (IOException) { }
+        try { if (File.Exists(id)) return "id " + File.ReadAllText(id).Trim() + " " + App.Console + (Radeon.Safe ? " radeon" : ""); } catch (IOException) { }
         return f.Length + " " + f.LastWriteTimeUtc.Ticks + " " + App.Console;
     }
     static string Marker(string mode, bool all) { return Path.Combine(App.CacheDir(mode), (all ? "prepared-all" : "prepared") + (App.Store(mode) == "performance" ? "-performance" : "") + ".txt"); }

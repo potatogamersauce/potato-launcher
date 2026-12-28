@@ -158,7 +158,7 @@ pub(super) fn values(setting: &Setting) -> String {
 pub(super) fn when(when: When) -> String {
     match when {
         When::Now => "Takes effect at once.".into(),
-        When::Reset => "Takes effect at once: the title makes its renderer's resources again.".into(),
+        When::Reset => "Takes effect at the next start.".into(),
         When::Start(why) => format!("Takes effect at the next start ({why})."),
     }
 }

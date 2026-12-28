@@ -55,14 +55,19 @@ const STALE: &str = "another build's, replaced at the next save";
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 117] = [
+const RUNTIME_ONLY: [&str; 130] = [
     // What a pipeline is made of does not follow from these (added in this modified version): the title's
     // recording threads, when barriers are sent, which host queue runs a list, how pictures are paced.
     "LARP_RESTART_FILE",
     "LARP_RAIN_FIX",
     "LARP_LIGHT_GLOW",
     "LARP_DISTANCE_BLUR",
+    "LARP_DISTANCE_HAZE",
+    "LARP_DESPECKLE",
     "LARP_OWN_CHOICES",
+    "LARP_CARD",
+    "LARP_GUARD_NEAR",
+    "LARP_GUARD_STREETS",
     "LARP_BACKGROUND_LIMIT",
     "LARP_BACKGROUND_REST",
     "LARP_SUBRENDER_WORKERS",
@@ -72,6 +77,9 @@ const RUNTIME_ONLY: [&str; 117] = [
     "LARP_FG_EVEN",
     "LARP_FG_EVEN_TICKS",
     "LARP_TWINS_REST",
+    "LARP_ANR_ANSWERS",
+    "LARP_ROOM_LIGHT",
+    "LARP_FAULT_ADDRESS",
     "LARP_TWINS",
     "LARP_CARD_COPIES_PCT",
     "LARP_CARD_BALLAST_MB",
@@ -98,6 +106,7 @@ const RUNTIME_ONLY: [&str; 117] = [
     "LARP_COMMITTED_RT_PLACED_TEST",
     "LARP_REFLEX",
     "LARP_KEPT_FLOOR_MB",
+    "LARP_RESET_LIVE", "LARP_TWIN_WAKE_EVICT", "LARP_GROUP_LOG", "LARP_SPLASH_MS",
     "LARP_REFLEX_WITH_XEFG",
     "LARP_CLZERO_PATCH",
     "LARP_PONGO_RT_TUNE",
@@ -144,6 +153,7 @@ const RUNTIME_ONLY: [&str; 117] = [
     "LARP_DUALSENSE",
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
+    "LARP_DS_SPEAKER",
     "LARP_TITLE_WATCHDOG",
     "LARP_XMA_PRIORITY",
     "LARP_DSTORAGE_CACHE_GB",

@@ -117,6 +117,12 @@ pub(super) const STARTS: &[Start] = &[
         ],
         first: Some("LARP_HAPTICS_GAIN_DB"),
     },
+    Start {
+        key: "ds_speaker",
+        store: Store::Menu,
+        values: &[("50", "50 %"), ("0", "menu.choice.off"), ("25", "25 %"), ("100", "100 %")],
+        first: Some("LARP_DS_SPEAKER"),
+    },
     Start { key: "mfg_unlocker", store: Store::Menu, values: OFF_ON, first: Some("LARP_MFG_UNLOCKER") },
     Start {
         key: "fg_backend",
@@ -387,6 +393,11 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
             crate::modules::gameinput::set_dualsense_haptics_gain_db(db);
         }
         println!("settings       menu: haptics_gain -> {}", name(o.values[to].1));
+        return;
+    }
+    if o.key == "ds_speaker" {
+        crate::modules::gameinput::set_dualsense_speaker(value);
+        println!("settings       menu: ds_speaker -> {}", name(o.values[to].1));
         return;
     }
     println!("settings       menu: {} at the next start -> {}", o.key, name(o.values[to].1));

@@ -1,4 +1,4 @@
-POTATO 5.0.6 - Xbox Series compatibility launcher and engine, tuned for graphics cards with 4 GB
+POTATO 5.0.7 - Xbox Series compatibility launcher and engine, tuned for graphics cards with 4 GB
 Made by Alyong
 
 START
@@ -6,17 +6,19 @@ START
   To go straight into the game, make a shortcut to:  Potato.exe --play
 
 MODES
-  Performance           No ray tracing. For GTX and other cards without it, 4 to 12 GB.
-  Performance Quality   Ray tracing. For RTX cards with 4 GB. This is the one Potato was tuned and tested on.
-  Quality               Ray tracing, sharper picture. For RTX cards with 6 GB.
-  Ultra Quality         Ray tracing, everything high. For RTX cards with 8 to 24 GB.
+  Performance           No ray tracing, most fps. GTX series, any VRAM; RX 400 to 5000 series, any VRAM
+  Performance Quality   Ray tracing, stable fps. RTX 20 to 50 series, 4 to 6 GB; RX 6000 to 9000 series, 8 to 12 GB; Arc series, 6 to 16 GB
+  Quality               Ray tracing, better picture. RTX 20 to 50 series, 8 to 10 GB; RX 6000 to 7000 series, 16 GB
+  Ultra Quality         Ray tracing, best picture. RTX 30 to 50 series, 12 to 32 GB; RX 7900 to 9070 series, 16 to 24 GB
+  Potato marks the mode for your card. A slower card may start one mode lower.
   All modes use one engine and the same saves. Each mode remembers its own graphics settings.
 
 YOUR GRAPHICS CARD
   Tested on one PC only: an RTX 3050 laptop with 4 GB. The settings for other cards should suit them,
   but nobody has tested those yet. Potato picks the mode for your card at the first start.
   System check page: "Fit to this PC" does it again, for example after you change the card.
-  The game needs mesh shaders, which GTX 10 and older cards do not have, so those will probably not run it.
+  The game needs mesh shaders, which GTX 10 and older and RX 5000 and
+  older cards do not have, so those will most likely not run it.
 
 ADD-ONS AND RAIN
   Play page, "In your game": Ultimate Edition, City Pack, mods, rain fix, intro videos.
