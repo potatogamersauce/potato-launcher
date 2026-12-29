@@ -17,10 +17,10 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Potato")]
 [assembly: AssemblyCompany("Alyong")]
-[assembly: AssemblyFileVersion("5.0.9.0")]
+[assembly: AssemblyFileVersion("5.0.10.0")]
 [assembly: AssemblyProduct("Potato")]
 [assembly: AssemblyDescription("Console game launcher tuned for 4 GB graphics cards")]
-[assembly: AssemblyVersion("5.0.9.0")]
+[assembly: AssemblyVersion("5.0.10.0")]
 
 static class Program
 {
@@ -49,7 +49,7 @@ static class Program
                     if (a.StartsWith("--card=")) { Hardware.Pretend(a.Substring(7)); once = true; } // tries the settings of another card: name;maker;GB;ray tracing
                 }
                 if (once) App.Config.Path = Path.Combine(App.LogsDir, "one-run.ini"); // options for one run never reach potato.ini
-                App.Upgrade();
+                App.Upgrade(); if (System.Diagnostics.Process.GetProcessesByName("larp").Length == 0) SmartBoost.PowerBack(); // Potato was ended during a game
                 Catalog.Load(); GameSettings.Load();
                 if (args.Contains("--fit") && once && Hardware.Best() != null) Hardware.Fit(Hardware.Best());
                 var bring = args.FirstOrDefault(a => a.StartsWith("--import=")); if (bring != null) { var left = new System.Collections.Generic.List<string>(); int n = GameSettings.Import(bring.Substring(9), left); App.Log("import: " + n + (left.Count == 0 ? "" : ", left out: " + string.Join(", ", left))); return n > 0 ? 0 : 1; }

@@ -104,11 +104,49 @@ class Chart : FrameworkElement
     }
 }
 
+/// Cards side by side, as many as fit, in rows of the same height. Headings take a whole row.
+class Flow : StackPanel
+{
+    public double Cell = 440, Gap; public int Most = 2;
+    int Columns(double width) { return double.IsInfinity(width) ? 1 : Math.Max(1, Math.Min(Most, (int)((width + Gap) / (Cell + Gap)))); }
+    /// Goes through the rows; f gets the row's children and the width of one.
+    double Rows(double width, Func<List<UIElement>, double, double, double> f)
+    {
+        int n = Columns(width); double one = double.IsInfinity(width) ? width : Math.Max(0, (width - Gap * (n - 1)) / n), y = 0; bool first = true; var row = new List<UIElement>();
+        Action flush = () => { if (row.Count == 0) return; if (y > 0) y += Gap; y += f(row, first && row.Count == 1 ? width : one, y); row.Clear(); first = false; }; // a card alone under its heading takes the row
+        foreach (UIElement x in InternalChildren)
+        {
+            if (x.Visibility == Visibility.Collapsed) { x.Measure(new Size(0, 0)); continue; }
+            if (x is TextBlock) { flush(); row.Add(x); if (y > 0) y += Gap; y += f(row, width, y); row.Clear(); first = true; continue; }
+            row.Add(x); if (row.Count == n) flush();
+        }
+        flush(); return y;
+    }
+    protected override Size MeasureOverride(Size room)
+    {
+        double widest = 0; double h = Rows(room.Width, (row, w, y) => { foreach (var x in row) { x.Measure(new Size(w, double.PositiveInfinity)); widest = Math.Max(widest, x.DesiredSize.Width); } return row.Max(x => x.DesiredSize.Height); });
+        return new Size(double.IsInfinity(room.Width) ? widest : room.Width, h);
+    }
+    protected override Size ArrangeOverride(Size room)
+    {
+        Rows(room.Width, (row, w, y) => { double h = row.Max(x => x.DesiredSize.Height); for (int i = 0; i < row.Count; i++) row[i].Arrange(new Rect(i * (w + Gap), y, w, h)); return h; });
+        return room;
+    }
+}
+
 class Launcher
 {
     public readonly Window Win; public Runner Game; readonly Chart chart; readonly string[] pages = { "Play", "Settings", "Keys", "Mods", "Saves", "Shaders", "System", "Logs", "Setup", "Advanced" };
     readonly bool direct; bool again, ready; string group = Catalog.Often; Shaders prepare; Parts parts; bool playAfter; readonly DispatcherTimer toast = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) }, tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; int ticks;
     public bool Running { get { return Game != null; } }
+    /// Puts a side-by-side panel in the place of a list from the window file.
+    void Flowing(string name, double cell, int most, double gap)
+    {
+        var old = F<StackPanel>(name); var flow = new Flow { Cell = cell, Most = most, Gap = gap, Margin = old.Margin }; var all = old.Children.Cast<UIElement>().ToArray(); old.Children.Clear();
+        foreach (var x in all) flow.Children.Add(x);
+        var scroll = old.Parent as ScrollViewer; if (scroll != null) scroll.Content = flow; else { var p = (Panel)old.Parent; int i = p.Children.IndexOf(old); p.Children.RemoveAt(i); p.Children.Insert(i, flow); }
+        Win.UnregisterName(name); Win.RegisterName(name, flow);
+    }
     T F<T>(string n) where T : class { return Win.FindName(n) as T; }
     Brush B(string k) { return (Brush)Application.Current.Resources[k]; }
     /// The dusk picture, drawn for Potato. The start screen in the game shows the same one.
@@ -119,6 +157,8 @@ class Launcher
     {
         this.direct = direct; Win = (Window)XamlReader.Load(App.Resource("main.xaml")); Win.Icon = Image("potato.png"); F<Image>("Logo").Source = Image("potato.png"); F<TextBlock>("RailVersion").Text = "Version " + App.Version; F<Border>("Hero").Background = Art();
         chart = new Chart { Ink = B("Skin"), Line = B("Line"), Muted = B("Muted") }; F<Border>("ChartHost").Child = chart;
+        Flowing("Modes", 330, 3, 12); Flowing("Halves", 480, 2, 16); foreach (var n in new[] { "Checks", "SetupList", "SaveList", "ModList", "LogList" }) Flowing(n, 440, 2, 0);
+        var room = SystemParameters.WorkArea; Win.Width = Math.Max(Win.MinWidth, Math.Min(Win.Width, room.Width * 0.96)); Win.Height = Math.Max(Win.MinHeight, Math.Min(Win.Height, room.Height * 0.96));
         F<Button>("Min").Click += delegate { Win.WindowState = WindowState.Minimized; };
         F<Button>("Max").Click += delegate { Win.WindowState = Win.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; };
         F<Button>("Close").Click += delegate { Win.Close(); };
@@ -226,6 +266,7 @@ class Launcher
         var rain = GameSettings.Find("rain_fix"); Bind("OptRain", () => GameSettings.Get(rain) != "off", on => { GameSettings.Set(rain, on ? "on" : "off", Running); if (Running) Toast("Used after a restart. In the game, F10 changes it at once."); });
         Bind("OptMods", () => App.Get("potato", "mods_folder", "") != "", on => ModsSwitch(on)); Bind("ModsOn", () => App.Get("potato", "mods_folder", "") != "", on => ModsSwitch(on));
         Bind("OptIntro", () => App.Get("game", "skip_intro", "1") == "1", on => App.Put("game", "skip_intro", on ? "1" : "0"));
+        Bind("OptBoost", () => SmartBoost.Mode != "off", on => { App.Put("game", "smart_boost", on ? "close" : "off"); if (!on) SmartBoost.End(); Toast(on ? "Smart boost is on. At the next start, open browsers are asked to close and other known apps rest until you stop playing." : "Smart boost is off."); });
         var hud = GameSettings.Find("perf_overlay"); Bind("OptHud", () => (GameSettings.Get(hud) ?? "0") != "0", on => GameSettings.Set(hud, on ? "mini" : "0", Running));
 
         foreach (var g in Catalog.Groups) { var c = new RadioButton { Content = g, GroupName = "grp", Style = (Style)Application.Current.Resources["Side"], IsChecked = g == group }; string n = g; c.Click += delegate { group = n; F<TextBox>("Search").Text = ""; Settings(); }; F<StackPanel>("Chips").Children.Add(c); }
@@ -318,6 +359,12 @@ class Launcher
         if (parts != null) { Warn("The upscaling files are still being fetched."); return; }
         if (!App.Quiet && !again && !partsAsked && Parts.Missing() != null) { GetParts(true); return; }
         if (!App.Quiet && !again && Parts.AnrMissing && !GetAnr()) return; if (!App.Quiet && !again && Parts.OptiMissing && !GetOpti()) return;
+        var nv = Hardware.Best(); var live = nv != null && nv.Nvidia ? Native.ReadCard() : null; string drv = live == null ? null : live.Driver;
+        if (!App.Quiet && !again && drv != null && drv.StartsWith("621.") && App.Get("potato", "driver_told", "") != drv)
+        {
+            App.Put("potato", "driver_told", drv); // once for each driver version
+            if (Ask("Your NVIDIA driver " + drv + " often crashes in this game. Of the PCs that sent reports, about one in three crashed inside a 621 driver, and far fewer with 617.\n\nOpen NVIDIA's download page now? Choose version 617.42 for your card there.\n\nNo: play now.")) { Process.Start(DriverPage); return; }
+        }
         if (!App.Quiet && !again && App.Get("potato", "shader_memory", "") != "no")
         {
             // NVIDIA's driver ends the game with "device lost" (0x887A0005) once its memory for shaders, 512 MB as delivered, is full.
@@ -375,13 +422,15 @@ class Launcher
                 if (Game == g && ok) Native.ToFront(g.Window); App.Log("restarted game in front: " + ok); return;
             } await Task.Delay(250); }
     }
+    const string DriverPage = "https://www.nvidia.com/en-us/drivers/";
     void Over(string problem)
     {
-        bool mods = Game != null && Game.ModsSuspected; again |= Game != null && Game.Again; Game = null; Try(GameSettings.ApplyPending);
+        bool reset = Game != null && Game.DriverReset, mods = Game != null && Game.ModsSuspected; again |= Game != null && Game.Again; Game = null; Try(GameSettings.ApplyPending);
         if (again) { Play(false); again = false; if (Game != null) return; }
         if (direct && problem == null) { Win.Close(); return; }
         Status(); Refresh(); Win.Show(); Win.WindowState = WindowState.Normal; Win.Activate(); if (problem == null) return;
         Warn(problem + " Details are on the Sessions page."); if (App.Quiet) return;
+        if (reset) { if (Ask(problem + "\n\nStart the game again without extra frames, this one time? That leaves the card more memory and time. Your settings stay as they are.")) { Runner.Calm = true; Play(false); if (Game == null) Runner.Calm = false; } return; }
         if (!mods) { if (Ask(problem + "\n\nStart the game again?")) Play(false); return; }
         if (Ask(problem + "\n\nStart the game again without mods, this one time? If it does not crash then, a mod is the cause. Your mods stay installed.")) { Runner.NoMods = true; Play(false); if (Game == null) Runner.NoMods = false; }
     }
@@ -690,7 +739,7 @@ class Launcher
         var gpu = Hardware.Best(); FixCard(host); Head(host, "Graphics card");
         if (gpu == null) add("Graphics card", "Windows did not show a graphics card. Update its driver.", false, null, null);
         else { add(gpu.Name, Hardware.About(gpu), gpu.Gb >= 5.2 && gpu.RayTracing && gpu.MeshShaders, null, null); }
-        if (c != null) { bool risky = c.Driver != null && c.Driver.StartsWith("621."); add("NVIDIA driver " + c.Driver, risky ? "Players report 616.92 and 617.42 as the most stable. Versions that start with 621 often crash or have frame generation problems." : "No known problem.", !risky, null, null); }
+        if (c != null) { bool risky = c.Driver != null && c.Driver.StartsWith("621."); add("NVIDIA driver " + c.Driver, risky ? "Players report 616.92 and 617.42 as the most stable. Versions that start with 621 often crash or have frame generation problems." : "No known problem.", !risky, risky ? "NVIDIA's driver page" : null, () => Process.Start(DriverPage)); }
         if (gpu != null && gpu.Amd)
         {
             string v = Hardware.AmdDriver(); if (v != null) add("AMD driver " + v, "If crashes began with a new driver, go back to the one before. Potato has no list of good and bad AMD versions yet.", true, "AMD's driver page", () => Process.Start("https://www.amd.com/en/support/download/drivers.html"));
@@ -711,6 +760,7 @@ class Launcher
         bool pref; using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences")) pref = k != null && (k.GetValue(App.EngineExe(App.Mode)) as string ?? "").Contains("GpuPreference=2");
         add("Graphics card choice", pref ? "Windows always runs the game on the fast card." : "Windows decides which graphics card to use.", pref, pref ? null : "Always use the fast card", () => { using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences")) k.SetValue(App.EngineExe(App.Mode), "GpuPreference=2;"); SystemPage(); });
         int wait = Hardware.DriverTime(); bool ours = App.Get("potato", "driver_time", "") == "1" && wait == 10;
+        bool boost = SmartBoost.Mode != "off"; add("Smart boost", (boost ? "On. " : "Off. ") + "While you play, the game goes before other programs, Windows runs at Best performance when plugged in, and known apps such as Discord, Spotify and game stores rest. Open browsers are asked to close, never forced, and stay closed. The rest is set back afterwards. The same switch is on the Play page.", true, boost ? "Turn off" : "Turn on", () => { F<CheckBox>("OptBoost").IsChecked = !boost; SystemPage(); });
         add("Time for the graphics driver", wait >= 8 ? "Windows gives the driver " + wait + " seconds before it resets it." : "Windows resets the driver when one piece of work takes over " + wait + " seconds. A small card can need longer in heavy scenes, and the reset closes the game (0x887A0005). 10 seconds can prevent that. Needs administrator approval and a restart of Windows.", true, ours ? "Back to 2 seconds" : wait >= 8 ? null : "Give it 10 seconds", () => Try(() =>
         {
             using (var p = Process.Start(new ProcessStartInfo("reg.exe", (ours ? "delete" : "add") + @" HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers /v TdrDelay " + (ours ? "" : "/t REG_DWORD /d 10 ") + "/f") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden })) if (p != null) p.WaitForExit(15000);
@@ -810,6 +860,6 @@ class Launcher
     {
         var d = new DockPanel(); if (right != null) { DockPanel.SetDock(right, Dock.Right); right.Margin = new Thickness(16, 0, 0, 0); d.Children.Add(right); }
         if (dot != null) { var e = new System.Windows.Shapes.Ellipse { Width = 9, Height = 9, Fill = B(dot), Margin = new Thickness(0, 6, 13, 0), VerticalAlignment = VerticalAlignment.Top }; DockPanel.SetDock(e, Dock.Left); d.Children.Add(e); }
-        var s = new StackPanel { VerticalAlignment = VerticalAlignment.Center }; s.Children.Add(new TextBlock { Text = title, FontSize = 15, TextWrapping = TextWrapping.Wrap }); var n = T(detail, "Note"); n.Margin = new Thickness(0, 2, 0, 0); s.Children.Add(n); d.Children.Add(s); var b = Card(d); b.Padding = new Thickness(18, 13, 18, 13); return b;
+        var s = new StackPanel { VerticalAlignment = dot == null ? VerticalAlignment.Center : VerticalAlignment.Top }; s.Children.Add(new TextBlock { Text = title, FontSize = 15, TextWrapping = TextWrapping.Wrap }); var n = T(detail, "Note"); n.Margin = new Thickness(0, 2, 0, 0); s.Children.Add(n); d.Children.Add(s); var b = Card(d); b.Padding = new Thickness(18, 13, 18, 13); return b;
     }
 }

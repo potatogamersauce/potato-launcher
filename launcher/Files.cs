@@ -148,8 +148,19 @@ static class Reasons
     }
     static string Lost()
     {
-        var c = Hardware.Best(); string s = "Windows restarted the graphics driver, and the game cannot go on after that. What helps: turn off overclocking and undervolting of the card, close programs that draw over the game, make the Windows page file larger (40 GB or more, one player reports that this ended it), ";
-        if (c != null && c.Nvidia) return s + "and press \"Set to 1 GB\" for NVIDIA shader memory on the System check page. If it began with a new driver, go back to the one before. If it still happens, give the driver more time on the same page.";
-        return s + "close the browser and recorders to free video memory, and try " + (c != null && c.Gb < 5.2 ? "the mode Performance and " : "") + "frame generation off. On the System check page, give the driver more time. If it began with a new driver, go back to the one before.";
+        var c = Hardware.Best(); var live = c != null && c.Nvidia ? Native.ReadCard() : null; int mb = 0; try { mb = c != null && c.Nvidia ? Tools.ShaderMemory() : 0; } catch (Exception e) { App.Log("shader memory: " + e.Message); }
+        return "Windows restarted the graphics driver, and the game cannot go on after that. " + Advice(c != null && c.Nvidia, c == null ? 0 : c.Gb, live == null ? null : live.Driver, Hardware.DriverTime(), mb);
+    }
+    /// What is still open on this PC, the most likely cause first. Only that: a long list of everything helps nobody.
+    public static string Advice(bool nvidia, double gb, string driver, int seconds, int shaderMb)
+    {
+        var l = new List<string>();
+        if (nvidia && driver != null && driver.StartsWith("621.")) l.Add("Your NVIDIA driver " + driver + " is the most likely cause: of the PCs that sent reports, about one in three crashed inside a 621 driver, and far fewer with 617. Install 617.42 from NVIDIA's page.");
+        if (seconds < 8) l.Add("On the System check page, press \"Give it 10 seconds\" and restart Windows.");
+        if (shaderMb > 0 && shaderMb < 1024) l.Add("On the System check page, press \"Set to 1 GB\" for NVIDIA shader memory.");
+        l.Add("Turn off overclocking and undervolting of the card.");
+        if (gb > 0 && gb < 5.2) l.Add("The card has little memory: close browsers and recorders, or turn on Smart boost.");
+        if (l.Count < 4) l.Add("Make the Windows page file larger (40 GB or more; one player reports that this ended it).");
+        return string.Join(" ", l.Take(4).Select((x, i) => (i + 1) + ") " + x));
     }
 }

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 // Potato - starting the game and preparing shaders.
 using System;
 using System.Collections;
@@ -18,6 +19,9 @@ class Runner
     public bool Again;
     /// One start without mods, asked for after a crash; the setting stays as it is.
     public static bool NoMods;
+    /// One session without extra frames, after a driver reset: less work and memory for the card. The settings stay as they are.
+    public static bool Calm;
+    public bool DriverReset;
     /// The crash may be a mod's doing: a start without them tells.
     public bool ModsSuspected;
     public string Mode, LogPath; public LogReader Live; public DateTime Began; public int ProcessId; public uint ExitCode;
@@ -74,10 +78,11 @@ class Runner
         string floor = App.Get("game", "keep_fps", "auto"); env["LARP_FLOOR_FPS"] = floor != "auto" ? floor : mode == "high" ? "22" : mode == "ultra" ? "28" : mode == "fastest" ? "24" : mode == "performance" ? "20" : "18";
         string own = GameSettings.Own(); if (own != "") env["LARP_OWN_CHOICES"] = own; // the player's own values stay as they are
         if (Radeon.Safe) { env["LARP_NO_LIVE_QUADS"] = "1"; env["LARP_LOOP_REPORT"] = "0"; } // the second keeps these shaders apart from the others
+        if (FaultRecorder.Left > 0) env["LARP_D3D12_DRED"] = "1";
         env["LARP_FAULT_ADDRESS"] = "1"; env["LARP_RESTART_FILE"] = AgainFile; env["LARP_ONLY_DRAWN"] = "1";
 
         // XeSS frame generation is chosen before the engine reads settings.ini. Off Intel's cards it makes only 2x: from 3x on the engine's own generator (MVFG) does it.
-        var ini = IniFile.Load(GameSettings.FilePath, false); string fg = ini.Get(null, "frame_generation") ?? "off";
+        var ini = IniFile.Load(GameSettings.FilePath, false); string fg = Calm ? "off" : ini.Get(null, "frame_generation") ?? "off"; if (Calm) env["LARP_XESS_FG"] = "off";
         if (ini.Get(null, "frame_generator") == "xess" && fg != "off") env["LARP_XESS_FG"] = fg == "2x" || (Hardware.Best() != null && Hardware.Best().Intel) ? fg.TrimEnd('x') : "off";
         // Without Reflex the driver's own low latency mode holds back each picture XeSS presents, and the card waits.
         env["LARP_REFLEX_WITH_XEFG"] = "1";
@@ -85,6 +90,7 @@ class Runner
             if (Regex.IsMatch(kv.Key, "^(LARP|MIMALLOC)_")) { if (kv.Value == "") env.Remove(kv.Key); else env[kv.Key] = kv.Value; }
         env.Remove("LARP_ANR");
         if (Parts.AnrOn && !Parts.AnrMissing && fg != "off") { env["LARP_OPTISCALER"] = "1"; env["LARP_OPTISCALER_PATH"] = Parts.AnrDir; env["LARP_FRAME_GENERATOR"] = "dlss"; env["LARP_ANR_ANSWERS"] = "1"; env["LARP_XESS_FG"] = "off"; env.Remove("LARP_STREAMLINE_DIR"); } // ANR answers the game's DLSS frame generation
+        if (Calm) { env["LARP_FRAME_GENERATION"] = "off"; env["LARP_XESS_FG"] = "off"; }
         env.Remove("LARP_TWINS_LOW"); // a setting until 5.0.4: it halved the frame rate on 4 GB cards once the map had been open
         return env;
     }
@@ -101,7 +107,8 @@ class Runner
         IntPtr h = Native.Start(App.EngineExe(mode), Command(mode), App.RunDir(mode), Options(mode), LogPath, out ProcessId);
         new Thread(() =>
         {
-            ExitCode = Native.Wait(h); var ran = DateTime.UtcNow - Began; if (slow) Native.Refresh(0);
+            try { SmartBoost.Begin(ProcessId); } catch (Exception x) { App.Log("smart boost: " + x.Message); }
+            ExitCode = Native.Wait(h); SmartBoost.End(); var ran = DateTime.UtcNow - Began; if (slow) Native.Refresh(0);
             App.Log("ended code=0x" + ExitCode.ToString("X8") + " after " + (int)ran.TotalSeconds + " s");
             Live.Update(); if (Live.Samples.Count(s => s.Playing) > 10 && Live.ShadersLeft < 20) Shaders.Mark(mode);
             try { if (File.Exists(AgainFile)) { Again = true; File.Delete(AgainFile); App.Log("restart asked in the game's menu"); } } catch (IOException) { }
@@ -119,7 +126,8 @@ class Runner
                 if (ModsSuspected) wrong += mod != null ? " The mod " + mod + " was part of it." : " Mods that change the game while it runs can cause this.";
             }
             if (wrong != null) { string why = Reasons.Of(ExitCode, known, LogPath); if (why != null) { wrong += " " + why; ModsSuspected = false; App.Log("reason: " + why); } if (Radeon.Crashed(ExitCode)) wrong += " Potato has now turned on its safer shaders for Radeon cards. They are prepared once, before the next start."; }
-            NoMods = false;
+            string recorder = FaultRecorder.Ended(ExitCode, FaultRecorder.Left > 0); if (wrong != null && recorder != null) wrong += recorder;
+            NoMods = false; Calm = false; DriverReset = ExitCode >= 0x887A0005 && ExitCode <= 0x887A0007;
             var e = Ended; if (e != null) e(this, wrong);
         }) { IsBackground = true, Name = "game" }.Start();
     }
@@ -208,6 +216,101 @@ static class Radeon
     public static void Set(bool on) { App.Put("potato", "radeon_safe", on ? "1" : "0"); }
     /// After the game ended with `code`: turned on by a driver reset, once.
     public static bool Crashed(uint code) { if (code < 0x887A0005 || code > 0x887A0007 || !Here || Safe) return false; Set(true); App.Log("safer shaders for Radeon: on, after a driver reset"); return true; }
+}
+
+/// Smart boost: makes room on the PC while the game runs. "rest": well-known apps get less processor time and give idle memory
+/// back. "close": web browsers are also asked to close, the way their X button does it, so they can still ask about unsaved
+/// work. Nothing is ever forced to close, and only the apps named here are touched.
+static class SmartBoost
+{
+    public static readonly string[] Browsers = { "chrome", "msedge", "firefox", "opera", "brave", "vivaldi" };
+    public static readonly string[] Others = { "Discord", "Spotify", "steamwebhelper", "EpicGamesLauncher", "EpicWebHelper", "GalaxyClient", "EADesktop", "Battle.net", "upc", "ms-teams", "Teams", "OneDrive", "Telegram", "WhatsApp", "slack", "Dropbox", "GoogleDriveFS" };
+    public static string Mode { get { string v = App.Get("game", "smart_boost", "off"); return v == "rest" || v == "close" ? v : "off"; } }
+    class Rested { public int Id; public DateTime Began; public ProcessPriorityClass Was; }
+    static readonly List<Rested> rested = new List<Rested>();
+    [StructLayout(LayoutKind.Sequential)] struct Throttle { public uint Version, Mask, State; }
+    [DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr process, int kind, ref Throttle data, int size);
+    [DllImport("psapi.dll")] static extern bool EmptyWorkingSet(IntPtr process);
+    /// on: slow cores and clocks are enough. off: Windows decides again.
+    static void Quiet(IntPtr h, bool on) { var t = new Throttle { Version = 1, Mask = on ? 1u : 0, State = on ? 1u : 0 }; try { SetProcessInformation(h, 4, ref t, 12); } catch (EntryPointNotFoundException) { } }
+    // Windows' power mode (Settings > Power): "Best performance" while the game runs on mains power. The power plan stays, so a
+    // processor limit set by the player or the laptop's own program stays too.
+    static readonly Guid Fastest = new Guid("ded574b5-45a0-4f42-8737-46345c09c238");
+    [DllImport("powrprof.dll")] static extern uint PowerGetActualOverlayScheme(out Guid mode);
+    [DllImport("powrprof.dll")] static extern uint PowerSetActiveOverlayScheme(Guid mode);
+    public static Guid? PowerMode { get { Guid g; try { return PowerGetActualOverlayScheme(out g) == 0 ? g : (Guid?)null; } catch (EntryPointNotFoundException) { return null; } } }
+    static bool PowerUp()
+    {
+        var was = PowerMode; if (was == null || was == Fastest || System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus != System.Windows.Forms.PowerLineStatus.Online) return false;
+        App.Put("potato", "power_mode_before", was.Value.ToString()); // kept in the file: put back at the next start if Potato is ended meanwhile
+        return PowerSetActiveOverlayScheme(Fastest) == 0;
+    }
+    public static void PowerBack()
+    {
+        Guid was; string v = App.Get("potato", "power_mode_before", ""); if (v == "") return;
+        if (Guid.TryParse(v, out was) && PowerMode == Fastest) try { PowerSetActiveOverlayScheme(was); } catch (EntryPointNotFoundException) { } // the player's own change meanwhile stays
+        App.Put("potato", "power_mode_before", "");
+    }
+    /// The game: never on slow clocks to save power. A higher priority was measured and gave no more frames.
+    static string Lift(int id)
+    {
+        if (id != 0) try { using (var p = Process.GetProcessById(id)) { var t = new Throttle { Version = 1, Mask = 1, State = 0 }; SetProcessInformation(p.Handle, 4, ref t, 12); } } catch (Exception) { }
+        return PowerUp() ? ", power mode Best performance" : "";
+    }
+    static IEnumerable<Process> Named(IEnumerable<string> names)
+    {
+        int session = Process.GetCurrentProcess().SessionId;
+        foreach (var n in names) foreach (var p in Process.GetProcessesByName(n)) { if (p.SessionId == session) yield return p; else p.Dispose(); }
+    }
+    public static void Begin(int game) { Begin(Mode, Browsers, Others, game); }
+    public static void Begin(string mode, string[] browsers, string[] others, int game = 0)
+    {
+        if (mode == "off") return; End(); int asked = 0; long freed = 0; string lifted = Lift(game);
+        if (mode == "close")
+        {
+            foreach (var p in Named(browsers)) using (p) try { if (p.CloseMainWindow()) asked++; } catch (Exception) { }
+            for (int i = 0; asked > 0 && i < 20; i++) { int left = 0; foreach (var p in Named(browsers)) using (p) left++; if (left == 0) break; Thread.Sleep(200); }
+        }
+        foreach (var p in Named(browsers.Concat(others))) using (p) try
+            {
+                var one = new Rested { Id = p.Id, Began = p.StartTime, Was = p.PriorityClass };
+                if (one.Was != ProcessPriorityClass.Idle) p.PriorityClass = ProcessPriorityClass.BelowNormal;
+                Quiet(p.Handle, true); long before = p.WorkingSet64; EmptyWorkingSet(p.Handle); p.Refresh(); freed += Math.Max(0, before - p.WorkingSet64);
+                lock (rested) rested.Add(one);
+            }
+            catch (Exception) { } // gone meanwhile, or not ours to change
+        lock (rested) App.Log("smart boost: " + mode + ", browser windows asked to close " + asked + ", resting " + rested.Count + " processes, " + (freed >> 20) + " MB given back" + lifted);
+    }
+    /// Everything as it was.
+    public static void End()
+    {
+        try { PowerBack(); } catch (Exception x) { App.Log("smart boost, power mode: " + x.Message); }
+        lock (rested)
+        {
+            foreach (var one in rested) try { using (var p = Process.GetProcessById(one.Id)) if (p.StartTime == one.Began) { p.PriorityClass = one.Was; Quiet(p.Handle, false); } } catch (Exception) { }
+            rested.Clear();
+        }
+    }
+}
+
+/// After the graphics driver was reset, the next sessions record which step of the drawing the card stopped at, so that the log
+/// can tell the cause. It costs a little speed, so it goes off by itself.
+static class FaultRecorder
+{
+    public const int Sessions = 3;
+    public static int Left { get { int n; return int.TryParse(App.Get("potato", "fault_recorder", "0"), out n) && n > 0 ? Math.Min(n, Sessions) : 0; } }
+    static void Put(int n) { App.Put("potato", "fault_recorder", n.ToString()); }
+    /// After a session that ended with `code`; `was`: it was recorded. What to tell the player, or null.
+    public static string Ended(uint code, bool was)
+    {
+        if (code >= 0x887A0005 && code <= 0x887A0007 || code == 0x887A0020)
+        {
+            Put(Sessions); App.Log("fault recorder: on for " + Sessions + " sessions, after a driver reset" + (was ? "; this one was recorded" : ""));
+            return was ? " The log of this session now shows where the card stopped. Please send it from the Sessions page." : " Potato now records where the card stops, for the next " + Sessions + " sessions. If it happens again, please send that log.";
+        }
+        if (was && Left > 0) { Put(Left - 1); if (Left == 0) App.Log("fault recorder: off again"); }
+        return null;
+    }
 }
 
 /// Preparing shaders. All modes share the compiled files; what the game really draws with is on a list, and Potato comes with

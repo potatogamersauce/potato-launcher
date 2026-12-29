@@ -1,4 +1,4 @@
-# Potato 5.0.9
+# Potato 5.0.10
 
 An Xbox Series compatibility launcher and engine for Windows, tuned for graphics cards with 4 GB. Made by Alyong.
 
@@ -6,6 +6,58 @@ It is built for and tested with **one game**, the one whose program is `game_sca
 
 Unofficial fan project. It contains no game files and does not get you the game. Not made, approved or supported by Microsoft, the
 makers of the game, or the authors of the projects it is based on.
+
+## New in 5.0.10
+
+**Crashes: "Windows restarted the graphics driver" (0x887A0005)**
+
+I could not make this crash happen on my PC, so I cannot promise that it is gone. This is what Potato now does against it:
+
+- **Warning for NVIDIA drivers that start with 621.** Of the PCs that sent crash reports, about one in three crashed inside a 621 driver, and
+  far fewer with 617. When you press Play, Potato tells you once and can open NVIDIA's page. **If you have a 621 driver, install 617.42 first**
+- **Advice for your PC after a crash.** The message now names only what is still open on your PC, the most likely cause first
+- **A calmer restart.** After such a crash Potato can start the game once without extra frames, which leaves the card more memory and time.
+  Your settings stay as they are
+- **Crash recorder.** After such a crash the next three sessions note which step the card stopped at. If it happens again, press "Save logs as a
+  zip" on the Sessions page and send it to me. That is how I can find the cause
+
+**A wider window with less scrolling**
+
+- The window is bigger, and the cards stand side by side: modes in three columns; Play, Mods, Saves, Sessions, System check and Setup in two
+- On a small screen everything goes back to one or two columns by itself
+
+**Smart boost**, a new switch on the Play page and in System check. It is off until you turn it on
+
+- While you play, Discord, Spotify, game stores and browsers get less processor time and give idle memory back
+- Windows runs at Best performance while the PC is plugged in, and goes back afterwards
+- Open browsers are asked to close when you press Play. Nothing is forced to close, but save your work first
+- On my laptop it gave no extra fps, because little else was running. It is meant for PCs with little memory or many open programs
+
+**The game engine is the same as in 5.0.9**, so fps, delay and picture are the same as before.
+
+| Balanced on my RTX 3050 laptop, jumps and a drive | Real fps | Lowest | Time for one frame |
+| --- | --- | --- | --- |
+| 5.0.9 (2 runs) | 23.2 | 16.8 | 43 ms |
+| 5.0.10 (2 runs) | 23.7 | 18.3 | 42 ms |
+| 5.0.10 after a crash, without extra frames (1 run) | 26.0 | 20.3 | 38 ms |
+
+The small difference between the first two is chance. I did not measure the delay from button to screen.
+
+**Tested on my PC** (RTX 3050 laptop, 4 GB, driver 617.42): the new window in two sizes, Smart boost with stand-in programs and in the game, the
+crash advice, the game without extra frames, a new install and the update from 5.0.9.
+
+**Not tested, please tell me how it goes:** a real driver crash with the recorder on, the switch of Windows' power mode (my PC was on Best
+performance already), Smart boost with real browsers, and all of this on GTX, AMD and Intel cards.
+
+**Still open**
+
+- The map or pause menu closes the game on some GTX cards. I opened the map 17 times with my card acting as a GTX and it did not crash
+- Ghosting with frame generation at 2x and more
+- Sunlight and shadows near you that go dark or are missing
+- Late textures, low fps after missions and things that vanish when you drive fast, on cards with 4 GB
+- What was open in 5.0.9 is still open
+
+Updating: your saves, settings, keys, mods and prepared shaders stay, and nothing has to be prepared again.
 
 ## New in 5.0.9
 
