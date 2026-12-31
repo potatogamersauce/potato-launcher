@@ -87,6 +87,14 @@ take the folders `shader-replace` and `shader-replace-no-rays` from the portable
 
 </details>
 
+## Featured mods
+
+**Mods and add-ons** includes installers for [Adaptive FPS Guardian](https://github.com/nocturnalworship5-glitch/gta6-adaptive-fps-guardian)
+and [AllGarages99](https://github.com/psd8p9czyk-lang/AllGarages99). Potato checks the pinned download hashes before installing.
+Guardian installs the [VISE](https://github.com/letilav0/VISE) Luau runtime if needed. Enable the script from the same page when
+you want to test it. The stock Guardian profile targets 8 GB cards. AllGarages99 requires ViceHook and a compatible game build.
+Back up your save before enabling it, and enable Potato's **Use mods** switch to load it.
+
 ## Licence
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). If you pass Potato on, pass on its source code, the notices and the credits as well.
