@@ -9,6 +9,75 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text.RegularExpressions;
 
+static class FeaturedMods
+{
+    const string Bundle = "VISE-Runner-Bundle-1.2.2-windows-x64";
+    const string Script = "adaptive_fps_guardian.luau";
+    public const string Garage = "AllGarages99.asi";
+    static string Home { get { return App.EngineDir(App.Mode); } }
+    public static string Guardian { get { return Path.Combine(Home, "scripts", Script); } }
+    static string Core { get { return Path.Combine(Home, "vise_core.dll"); } }
+    static string Luau { get { return Path.Combine(Home, "plugins", "vise-luau.asi"); } }
+
+    static void Stage(Action<string> action)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "potato-mod-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try { action(dir); }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    public static void InstallGuardian()
+    {
+        Stage(dir =>
+        {
+            var parts = new Parts();
+            string script = Path.Combine(dir, Script);
+            parts.Fetch("https://github.com/nocturnalworship5-glitch/gta6-adaptive-fps-guardian/releases/download/v1.0.1/" + Script,
+                script, "69F809A5CBFAB26C1B2665F709EE285CBF0500D79B165B2EF599453D99D87355", _ => { });
+            if (!File.Exists(Core) || !File.Exists(Luau))
+            {
+                if (File.Exists(Path.Combine(Home, "xinput1_4.dll")) && !File.Exists(Core))
+                    throw new InvalidOperationException("This engine already has an XInput loader. Resolve that conflict before installing VISE.");
+                string archive = Path.Combine(dir, "vise.zip");
+                parts.Fetch("https://github.com/letilav0/VISE/releases/download/v1.2.2/" + Bundle + ".zip",
+                    archive, "06F92C6684E45F3EB51930889DB33A2E8033FBECB0DD18BD5C2AB4086C249CDD", _ => { });
+                ZipFile.ExtractToDirectory(archive, dir);
+                string installer = Path.Combine(dir, Bundle, "Install-VISE.cmd");
+                var start = new ProcessStartInfo(installer, "/install \"" + Home + "\" --no-trainer") { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden };
+                using (var process = Process.Start(start))
+                {
+                    if (!process.WaitForExit(120000)) throw new TimeoutException("The VISE installer timed out.");
+                    if (process.ExitCode != 0 || !File.Exists(Core) || !File.Exists(Luau))
+                        throw new InvalidOperationException("The VISE installer did not install the Luau runtime.");
+                }
+            }
+            CopyNew(script, Guardian + ".off");
+        });
+    }
+
+    public static void InstallGarage(string folder)
+    {
+        if (!File.Exists(Path.Combine(folder, "ViceHook.dll")) && !File.Exists(Path.Combine(Home, "ViceHook.dll")))
+            throw new InvalidOperationException("AllGarages99 needs ViceHook. Install VISE or enable a compatible ViceHook first.");
+        Stage(dir =>
+        {
+            string source = Path.Combine(dir, Garage);
+            new Parts().Fetch("https://raw.githubusercontent.com/psd8p9czyk-lang/AllGarages99/a029f592a0d0cd3db371cee4e0f4ab06849406b9/AllGarages99.asi",
+                source, "01799B3D9F3E1ED961DC455FEB546957E8C11E7C01BA492CB1AEA19EF52C4D78", _ => { });
+            CopyNew(source, Path.Combine(folder, Garage + ".off"));
+        });
+    }
+
+    static void CopyNew(string from, string to)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(to));
+        string temporary = to + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try { File.Copy(from, temporary); File.Move(temporary, to); }
+        finally { File.Delete(temporary); }
+    }
+}
+
 class Plugin
 {
     public static string From; // only for trying this out: a folder with the lists of releases

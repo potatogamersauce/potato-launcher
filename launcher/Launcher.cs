@@ -348,6 +348,7 @@ class Launcher
     static Process ShaderMemory() { return Process.Start(new ProcessStartInfo("cmd.exe", "/c \"\"" + App.EngineExe(App.Mode) + "\" nv-profile --mb 1024 --exe " + App.Program + "\"") { UseShellExecute = true, Verb = "runas" }); }
     public void Play(bool backup = true)
     {
+        if (modsBusy) { Warn("Wait for the mod operation to finish before starting the game."); return; }
         string mode = App.Mode, wrong = Runner.Problem(mode); if (wrong != null) { Warn(wrong); return; }
         if (prepare != null) { Warn("Shaders are still being prepared. Wait for that, or stop it on the Shaders page."); return; }
         if (!App.Quiet && !again && Shaders.Fresh(mode)) Toast("The first start prepares the shaders itself, with a count at the top of the picture. That takes a while, and only once.");
@@ -611,6 +612,56 @@ class Launcher
         modsBusy = true; Mods(); var bad = new List<string>();
         Task.Run(() => { foreach (var p in which) try { p.Get(x => { }); } catch (Exception e) { App.Log("ERROR plugin " + p.Name + ": " + e); bad.Add(p.Name + ": " + e.Message); } }).ContinueWith(r => { modsBusy = false; ModsBadge(); Mods(); Toast(bad.Count > 0 ? "Not updated, nothing was changed. " + bad[0] : which.Count == 1 ? which[0].Name + " is updated." : which.Count + " mods are updated."); }, TaskScheduler.FromCurrentSynchronizationContext());
     }
+    void InstallFeaturedMod(Action install, string name)
+    {
+        if (!Closed() || modsBusy) return;
+        if (!string.IsNullOrEmpty(App.Busy())) { Toast("Close the game or stop shader preparation first."); return; }
+        modsBusy = true; Mods();
+        Task.Run(install).ContinueWith(task =>
+        {
+            modsBusy = false; plugins = null; Mods();
+            if (task.IsFaulted)
+            {
+                var error = task.Exception.GetBaseException();
+                App.Log("ERROR installing " + name + ": " + error);
+                Toast(name + " could not be installed. " + error.Message);
+            }
+            else Toast(name + " is installed. Enable it when you want to use it.");
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    Border FeaturedModCard(string name, string note, string button, Action action)
+    {
+        var row = new DockPanel();
+        var install = Btn(button, action, !modsBusy);
+        install.Margin = new Thickness(16, 0, 0, 0);
+        DockPanel.SetDock(install, Dock.Right);
+        row.Children.Add(install);
+        var words = new StackPanel();
+        words.Children.Add(T(name, "H2"));
+        words.Children.Add(T(note, "Note"));
+        row.Children.Add(words);
+        return Card(row);
+    }
+
+    void FeaturedModRows(StackPanel list, string dir)
+    {
+        string script = FeaturedMods.Guardian;
+        bool enabled = File.Exists(script), installed = enabled || File.Exists(script + ".off");
+        list.Children.Add(FeaturedModCard("Adaptive FPS Guardian",
+            "Adjusts traffic and crowds when frametimes rise. Its default profile targets 8 GB cards.",
+            !installed ? "Install with VISE" : enabled ? "Disable" : "Enable", () =>
+            {
+                if (!installed) { InstallFeaturedMod(FeaturedMods.InstallGuardian, "Adaptive FPS Guardian"); return; }
+                if (!Closed() || !string.IsNullOrEmpty(App.Busy())) return;
+                Try(() => { File.Move(enabled ? script : script + ".off", enabled ? script + ".off" : script); Mods(); });
+            }));
+        if (!plugins.Any(p => string.Equals(p.Name, FeaturedMods.Garage, StringComparison.OrdinalIgnoreCase)))
+            list.Children.Add(FeaturedModCard("AllGarages99",
+                "Optional garage capacity expansion for compatible game builds. Back up your save before enabling.",
+                "Install", () => InstallFeaturedMod(() => FeaturedMods.InstallGarage(dir), "AllGarages99")));
+    }
+
     void Mods()
     {
         foreach (var b in binds) b(); string dir = ModsDir; F<TextBox>("ModsPath").Text = App.Shown(dir); var list = F<StackPanel>("ModList"); list.Children.Clear();
@@ -622,6 +673,7 @@ class Launcher
             var row = new DockPanel(); var get = Btn(modsBusy ? "Working" : "Get it", GetKerosene, !modsBusy); System.Windows.Automation.AutomationProperties.SetAutomationId(get, "GetKerosene"); get.VerticalAlignment = VerticalAlignment.Center; get.Margin = new Thickness(16, 0, 0, 0); DockPanel.SetDock(get, Dock.Right); row.Children.Add(get);
             var words = new StackPanel(); words.Children.Add(T("Kerosene with ViceHook", "H2")); words.Children.Add(T("A trainer and the script hook that other mods run on. Made by ACDevkit and 0x000NULL (MIT licence). Comes straight from its page on GitHub, always the newest version.", "Note")); row.Children.Add(words); list.Children.Add(Card(row));
         }
+        FeaturedModRows(list, dir);
         foreach (var x in plugins)
         {
             var p = x; var c = new CheckBox { Content = p.Name, IsChecked = p.On };
