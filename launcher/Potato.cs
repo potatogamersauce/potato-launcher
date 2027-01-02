@@ -17,10 +17,10 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Potato")]
 [assembly: AssemblyCompany("Alyong")]
-[assembly: AssemblyFileVersion("5.0.10.0")]
+[assembly: AssemblyFileVersion("6.0.1.0")]
 [assembly: AssemblyProduct("Potato")]
 [assembly: AssemblyDescription("Console game launcher tuned for 4 GB graphics cards")]
-[assembly: AssemblyVersion("5.0.10.0")]
+[assembly: AssemblyVersion("6.0.1.0")]
 
 static class Program
 {
@@ -44,8 +44,10 @@ static class Program
                         App.Config.Set(a.Substring(6, dot - 6), a.Substring(dot + 1, eq - dot - 1), a.Substring(eq + 1)); once = true;
                     }
                     if (a.StartsWith("--updates=")) Release.From = a.Substring(10);
+                    if (a.StartsWith("--store=")) ModStore.Offline = a.Substring(8);
                     if (a.StartsWith("--mode=")) { App.Config.Set("potato", "mode", a.Substring(7)); once = true; }
                     if (a.StartsWith("--engine=") && Regex.IsMatch(a.Substring(9), "^[a-z0-9-]+$")) { App.Trial = a.Substring(9); once = true; }
+                    if (a.StartsWith("--native=") && Regex.IsMatch(a.Substring(9), "^native-[a-z0-9-]+$")) { App.NativeTrial = a.Substring(9); App.Config.Set("potato", "engine", "native"); once = true; }
                     if (a.StartsWith("--card=")) { Hardware.Pretend(a.Substring(7)); once = true; } // tries the settings of another card: name;maker;GB;ray tracing
                 }
                 if (once) App.Config.Path = Path.Combine(App.LogsDir, "one-run.ini"); // options for one run never reach potato.ini
@@ -56,7 +58,10 @@ static class Program
                 var give = args.FirstOrDefault(a => a.StartsWith("--export-save=")); if (give != null) { Saves.Export(give.Substring(14)); return 0; }
                 var take = args.FirstOrDefault(a => a.StartsWith("--import-save=")); if (take != null) { try { Saves.Replace(Saves.Open(take.Substring(14))); } finally { Saves.Tidy(); } return 0; }
                 var share = args.FirstOrDefault(a => a.StartsWith("--export=")); if (share != null) { GameSettings.Export(share.Substring(9)); return 0; }
+                var bringMod = args.FirstOrDefault(a => a.StartsWith("--install-mod=")); if (bringMod != null) { string mf = bringMod.Substring(14), mt = Path.GetFileNameWithoutExtension(mf); ModInstall.Install(mf, App.Full("mods"), "file-" + mt.ToLowerInvariant(), mt, "", "a file"); return 0; }
+                var outMod = args.FirstOrDefault(a => a.StartsWith("--remove-mod=")); if (outMod != null) { var mr = ModInstall.Find("file-" + outMod.Substring(13).ToLowerInvariant()); if (mr == null) return 1; ModInstall.Remove(mr); return 0; }
                 if (check) return Check();
+                if (args.Contains("--test-profiles")) return Hardware.RunProfileTests() + ModHotkeys.RunSelfTest() + ModInstall.SelfTest();
                 var prepare = args.FirstOrDefault(a => a == "--prepare" || a.StartsWith("--prepare=")); if (prepare != null) return Prepare(prepare == "--prepare" ? App.Stores : prepare.Substring(10).Split(','));
                 return Run(args, show);
             }

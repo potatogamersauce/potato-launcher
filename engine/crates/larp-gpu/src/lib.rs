@@ -19,6 +19,10 @@
 //! `present` (swap chain).
 
 mod livequads;
+mod cardawake;
+mod corepolicy;
+mod hiwait;
+mod menucap;
 mod roomlight;
 mod submitzones;
 mod submitahead;

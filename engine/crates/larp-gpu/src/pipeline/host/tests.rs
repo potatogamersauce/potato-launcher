@@ -10,7 +10,10 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::BOOL;
 
-use super::{Fallback, GraphicsState, PsoDedupTable, with_rect_fallback};
+use super::{
+    FIRST_BIND_LOCKS, Fallback, FirstBind, GraphicsState, PsoDedupTable, first_bind_stripe,
+    parse_first_bind_lock, parse_sun_tile_lean, with_rect_fallback,
+};
 
 /// A state with one input element per record: `[semantic_index, format,
 /// input_slot, aligned_byte_offset, input_slot_class, instance_data_step_rate]`.
@@ -40,6 +43,71 @@ fn elements_keeps_the_offsets_of_valid_records() {
     assert_eq!(elements[1].offset, 20);
     assert_eq!(elements[0].slot, 0);
     assert_eq!(elements[1].slot, 0);
+}
+
+#[test]
+fn first_bind_lock_defaults_on_and_sun_tile_lean_defaults_off() {
+    for raw in [None, Some(""), Some("1"), Some("on"), Some(" yes ")] {
+        assert!(parse_first_bind_lock(raw), "{raw:?}");
+    }
+    for raw in [Some("0"), Some(" off\r"), Some("FALSE"), Some("No")] {
+        assert!(!parse_first_bind_lock(raw), "{raw:?}");
+    }
+    for raw in [None, Some(""), Some("0"), Some(" off\r"), Some("FALSE"), Some("No")] {
+        assert!(!parse_sun_tile_lean(raw), "{raw:?}");
+    }
+    for raw in [Some("1"), Some("on"), Some("TRUE"), Some(" yes ")] {
+        assert!(parse_sun_tile_lean(raw), "{raw:?}");
+    }
+}
+
+#[test]
+fn first_bind_stripes_spread_aligned_addresses() {
+    let used: std::collections::HashSet<usize> =
+        (0..256usize).map(|i| first_bind_stripe(0x1_2340_0000 + i * 0x100)).collect();
+    assert!(used.iter().all(|&s| s < super::FIRST_BIND_STRIPES));
+    assert!(used.len() > super::FIRST_BIND_STRIPES / 2, "{} stripes used", used.len());
+}
+
+#[test]
+fn first_binds_of_one_pso_never_overlap_and_later_binds_skip_the_lock() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    use std::sync::mpsc::channel;
+    let key = 0x7ff0_1234_5670;
+    let stripe = &FIRST_BIND_LOCKS[first_bind_stripe(key)];
+    let (first, finished) = (&FirstBind::default(), &AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        let (entered, is_in) = channel();
+        let (let_go, go) = channel::<()>();
+        scope.spawn(move || {
+            first.run_if(|| true, key, || {
+                entered.send(()).unwrap();
+                go.recv().unwrap();
+                finished.store(true, SeqCst);
+            });
+        });
+        is_in.recv().unwrap();
+        assert!(stripe.try_lock().is_err());
+        assert!(!first.done());
+        let (asked, asking) = channel();
+        let others: Vec<_> = (0..4)
+            .map(|_| {
+                let asked = asked.clone();
+                scope.spawn(move || {
+                    first.run_if(|| { asked.send(()).unwrap(); true }, key, || finished.load(SeqCst))
+                })
+            })
+            .collect();
+        for _ in 0..4 {
+            asking.recv().unwrap();
+        }
+        let_go.send(()).unwrap();
+        for other in others {
+            assert!(other.join().unwrap());
+        }
+    });
+    assert!(first.done());
+    assert!(first.run_if(|| panic!("enabled must not be called after first bind"), key, || true));
 }
 
 #[test]

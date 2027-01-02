@@ -56,4 +56,29 @@ float3 potato_indoor_mirror(bool indoors, float3 light, float exposure)
     float seen = max(max(light.x, light.y), light.z) * exposure;
     return indoors && seen > POTATO_INDOOR * 1.3 ? light * (POTATO_INDOOR * 1.3 / seen) : light;
 }
+
+// Roughness-aware non-RT specular IBL limiter: smooth glass, water and car paint (rough < 0.25) keep sharp sky reflections,
+// while rough skin, hair and clothing (rough >= 0.25..0.70) fade missed sky reflections down toward local diffuse light both
+// outdoors in shade and indoors, preventing oily/plastic character glare when ray tracing is off.
+float3 potato_no_ray_spec(bool indoors, float3 spec_sc, float3 diff_sc, float rough, float exposure)
+{
+    float3 s = potato_indoor_mirror(indoors, spec_sc, exposure);
+    float t = smoothstep(0.25, 0.70, rough);
+    float seen = max(max(s.x, s.y), s.z);
+    if (t <= 0.0 || seen <= 1e-6) return s;
+    float diff_lum = max(max(diff_sc.x, diff_sc.y), max(diff_sc.z, 0.0));
+    float cap = max(diff_lum, 0.02 / max(exposure, 1e-4)) * lerp(2.6, 0.85, t);
+    return seen > cap ? s * lerp(1.0, cap / seen, t) : s;
+}
+
+// Non-RT sheen IBL limiter for cloth, hair and skin fuzz: applies the indoor mirror cap and bounds sheen by local diffuse light
+// so missed sky rays never turn shaded characters or fabrics shiny/greasy.
+float3 potato_no_ray_sheen(bool indoors, float3 sheen_sc, float3 diff_sc, float exposure)
+{
+    float3 s = potato_indoor_mirror(indoors, sheen_sc, exposure);
+    float seen = max(max(s.x, s.y), s.z);
+    float diff_lum = max(max(diff_sc.x, diff_sc.y), max(diff_sc.z, 0.0));
+    float cap = max(diff_lum, 0.015 / max(exposure, 1e-4)) * 1.15;
+    return seen > cap && seen > 1e-6 ? s * (cap / seen) : s;
+}
 #endif

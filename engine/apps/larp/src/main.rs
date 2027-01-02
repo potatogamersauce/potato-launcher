@@ -9,6 +9,7 @@
 mod advisor;
 mod agility;
 mod census;
+mod buffer_deadline;
 mod copyback;
 mod header;
 mod heap_events;
@@ -20,12 +21,18 @@ mod mips;
 mod mods;
 #[cfg(windows)]
 mod nvprofile;
+mod patch_pair;
 mod pieces;
 mod precompile;
+#[cfg(test)]
+mod real;
 mod run;
 mod shader;
+mod street_lamps;
 mod subrender;
+mod title_image;
 mod translate;
+mod water_step;
 mod ziplogs;
 
 use std::path::PathBuf;
@@ -281,6 +288,7 @@ fn main() -> Result<()> {
             title_args,
         } => {
             software_rt();
+            sun_tiles();
             // The log's first lines: which larp this is and what it runs on.
             header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, title_args.len()));
             // Local build switches (`upgrades.ini` beside larp.exe): one log line.
@@ -546,6 +554,18 @@ fn software_rt() {
             std::env::set_var("LARP_RT_OFF", "1");
         }
     }
+}
+
+/// `LARP_SUN_TILE_PACK` unset is on, as in Native PC: without it a number in two of the sun's shadow
+/// programs runs over into the next one, and squares of 16x16 that are half in the sun turn black.
+/// `0` turns it off. (Only those two programs are translated again: each keeps its own rules in its key.)
+fn sun_tiles() {
+    const NAME: &str = "LARP_SUN_TILE_PACK";
+    if std::env::var(NAME).is_ok_and(|v| !v.trim().is_empty()) {
+        return;
+    }
+    // SAFETY: as in `software_rt`.
+    unsafe { std::env::set_var(NAME, "1") };
 }
 
 /// Whether `LARP_SOFTWARE_RT` asks for every ray to miss; none if it is not one of its three words.

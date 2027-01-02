@@ -228,6 +228,50 @@ impl Canvas {
         }
     }
 
+    /// Draws the embedded 192×192 3D trophy cup icon (standard or winged gold), premultiplied RGBA.
+    pub fn trophy_cup(&mut self, x: f32, y: f32, size: f32, rich: bool) {
+        const SIDE: usize = 192;
+        static CUPS_ZLIB: [&[u8]; 2] = [include_bytes!("trophy.rgba.zlib"), include_bytes!("trophy-gold.rgba.zlib")];
+        static PIXELS: [std::sync::OnceLock<Vec<[u8; 4]>>; 2] = [const { std::sync::OnceLock::new() }; 2];
+        let cup = PIXELS[rich as usize].get_or_init(|| {
+            let count = SIDE * SIDE;
+            let mut raw = vec![0u8; count * 4];
+            let (out, rc) = zlib_rs::decompress_slice(&mut raw, CUPS_ZLIB[rich as usize], zlib_rs::InflateConfig::default());
+            if rc != zlib_rs::ReturnCode::Ok || out.len() != count * 4 {
+                return vec![[0; 4]; count];
+            }
+            raw.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()
+        });
+        self.square(x, y, size, SIDE, cup);
+    }
+
+    /// Draws a square picture of `side` pixels, premultiplied RGBA, scaled to `size`.
+    pub fn square(&mut self, x: f32, y: f32, size: f32, side: usize, picture: &[[u8; 4]]) {
+        let n = size.round().max(1.0) as usize;
+        let step = side as f32 / n as f32;
+        for ty in 0..n {
+            for tx in 0..n {
+                let (y0, y1) = ((ty as f32 * step) as usize, (((ty + 1) as f32 * step).ceil() as usize).min(side));
+                let (x0, x1) = ((tx as f32 * step) as usize, (((tx + 1) as f32 * step).ceil() as usize).min(side));
+                let (mut sum, mut alpha, mut count) = ([0f32; 3], 0f32, 0f32);
+                for sy in y0..y1 {
+                    for sx in x0..x1 {
+                        let p = picture[sy * side + sx];
+                        for i in 0..3 {
+                            sum[i] += f32::from(p[i]);
+                        }
+                        alpha += f32::from(p[3]) / 255.0;
+                        count += 1.0;
+                    }
+                }
+                if alpha > 0.01 {
+                    let c = sum.map(|v| (v / alpha).round().clamp(0.0, 255.0) as u8);
+                    self.put(x.round() as i32 + tx as i32, y.round() as i32 + ty as i32, c, (alpha / count).min(1.0));
+                }
+            }
+        }
+    }
+
     /// Potato's dusk picture over `area`, its top corners round by `r`, fading into `under` in its
     /// lowest quarter.
     pub fn dusk(&mut self, area: Area, r: f32, under: Rgb) {

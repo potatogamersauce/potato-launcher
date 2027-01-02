@@ -6,7 +6,7 @@
 //! The file names every setting the menu has by its stable key, in three
 //! sections: `[settings]` (the options of `settings.ini`), `[menu]` (the
 //! menu's own file and the start options) and `[controls]` (the Controls tab:
-//! `controls.ini`). It is self-describing: `[larp-settings]` has a `format`
+//! `controls.ini`). It is self-describing: `[potato-settings]` has a `format`
 //! and a `version`.
 //!
 //! Nothing machine-specific goes in: no folder (the pipeline cache), no
@@ -34,13 +34,15 @@ const NOTE_COLUMNS: usize = 74;
 
 /// The file the export writes, beside `settings.ini`.
 pub(super) const FILE_NAME: &str = "potato-settings-export.ini";
-/// The format's name and version, in `[larp-settings]`.
-const FORMAT: &str = "larp-settings";
+/// The format's name and version, in `[potato-settings]`.
+const FORMAT: &str = "potato-settings";
 const VERSION: u32 = 1;
 /// A file larger than this is not a settings file.
 const MAX_BYTES: u64 = 1 << 20;
 
-const HEADER: &str = "larp-settings";
+const HEADER: &str = "potato-settings";
+/// What files from before, and those of the other way to run the game, have in its place.
+const OLDER: [&str; 2] = ["larp-settings", "potato-settings"];
 const SETTINGS_SECTION: &str = "settings";
 const MENU_SECTION: &str = "menu";
 const CONTROLS_SECTION: &str = "controls";
@@ -172,11 +174,11 @@ pub(super) fn parse(text: &str) -> Result<Vec<Line>, String> {
             lines.push(Line { number: i + 1, section: section.clone(), key: k.trim().to_ascii_lowercase(), value: v.trim().to_owned() });
         }
     }
-    let header = |key: &str| lines.iter().rev().find(|l| l.section == HEADER && l.key == key).map(|l| l.value.as_str());
+    let header = |key: &str| lines.iter().rev().find(|l| (l.section == HEADER || OLDER.contains(&l.section.as_str())) && l.key == key).map(|l| l.value.as_str());
     let version = header("version")
         .and_then(|v| v.parse::<u32>().ok())
-        .filter(|_| header("format").is_none_or(|f| f.eq_ignore_ascii_case(FORMAT)))
-        .ok_or_else(|| "not a settings file made by the export (no [larp-settings] version)".to_owned())?;
+        .filter(|_| header("format").is_none_or(|f| f.eq_ignore_ascii_case(FORMAT) || OLDER.iter().any(|o| f.eq_ignore_ascii_case(o))))
+        .ok_or_else(|| "not a settings file made by the export (no [potato-settings] version)".to_owned())?;
     if version == 0 || version > VERSION {
         return Err(format!("version {version} is not one this build reads (it reads up to {VERSION})"));
     }
@@ -241,7 +243,7 @@ fn last_line_wins(lines: &[Line]) -> Vec<&Line> {
 pub(super) fn plan(lines: &[Line]) -> Plan {
     let mut plan = Plan::default();
     for l in last_line_wins(lines) {
-        if l.section == HEADER {
+        if l.section == HEADER || OLDER.contains(&l.section.as_str()) {
             continue;
         }
         let name = format!("{}.{}", l.section, l.key);
@@ -753,7 +755,7 @@ mod tests {
     #[test]
     fn what_is_exported_is_imported_as_it_was() {
         let text = render(&entries());
-        assert!(text.contains("[larp-settings]\nformat = larp-settings\nversion = 1"), "{text}");
+        assert!(text.contains("[potato-settings]\nformat = potato-settings\nversion = 1"), "{text}");
         let plan = plan(&parse(&text).expect("our own export parses"));
         assert!(plan.skipped.is_empty(), "{:?}", plan.skipped);
         assert!(plan.ignored.is_empty(), "{:?}", plan.ignored);
@@ -796,7 +798,7 @@ mod tests {
 
     #[test]
     fn an_export_with_an_old_key_still_imports() {
-        let text = "[larp-settings]\nversion = 1\n[settings]\ntex_lod_scale_global = 0.75\n";
+        let text = "[potato-settings]\nversion = 1\n[settings]\ntex_lod_scale_global = 0.75\n";
         let plan = plan(&parse(text).unwrap());
         assert_eq!(plan.settings.len(), 1);
         assert_eq!(SETTINGS[plan.settings[0].0].key, "texture_distance_all");
@@ -805,7 +807,7 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_ignored_and_invalid_values_are_skipped() {
-        let text = "[larp-settings]\nversion = 1\n[settings]\nno_such_option = 3\ngamma = banana\nupscaler = default\n\
+        let text = "[potato-settings]\nversion = 1\n[settings]\nno_such_option = 3\ngamma = banana\nupscaler = default\n\
                     [menu]\nsee = 33\nstyle = sideways\nfuture_thing = 1\n[controls]\nsensitivity = 99\nmove_up = NotAKey\n\
                     invert_y = maybe\n[extras]\nx = 1\n";
         let plan = plan(&parse(text).unwrap());
@@ -823,7 +825,7 @@ mod tests {
 
     #[test]
     fn machine_specific_keys_and_paths_are_never_imported() {
-        let text = "[larp-settings]\nversion = 1\n[layer]\nkeep_graphics_pipelines = 1\npipeline_cache_dir = E:\\pso\n\
+        let text = "[potato-settings]\nversion = 1\n[layer]\nkeep_graphics_pipelines = 1\npipeline_cache_dir = E:\\pso\n\
                     [settings]\npipeline_cache_dir = default\ngamma = D:\\x\n[menu]\nstream_budget = 4000\ncard_budget = 8192\n\
                     dlss_dll_path = C:\\a.dll\nstyle = /etc/passwd\n";
         let plan = plan(&parse(text).unwrap());
@@ -861,12 +863,12 @@ mod tests {
     #[test]
     fn a_file_that_is_not_an_export_is_refused() {
         assert!(parse("gamma = default\n").is_err());
-        assert!(parse("[larp-settings]\nversion = 0\n").is_err());
-        assert!(parse("[larp-settings]\nversion = 2\n").is_err());
-        assert!(parse("[larp-settings]\nformat = something-else\nversion = 1\n").is_err());
-        assert!(parse("[larp-settings]\nversion = x\n").is_err());
+        assert!(parse("[potato-settings]\nversion = 0\n").is_err());
+        assert!(parse("[potato-settings]\nversion = 2\n").is_err());
+        assert!(parse("[potato-settings]\nformat = something-else\nversion = 1\n").is_err());
+        assert!(parse("[potato-settings]\nversion = x\n").is_err());
         assert!(parse("\u{feff}[LARP-SETTINGS]\nVersion = 1\n").is_ok());
-        assert!(parse("[larp-settings]\nversion = 1 ; ours\n").is_ok());
+        assert!(parse("[potato-settings]\nversion = 1 ; ours\n").is_ok());
     }
 
     /// Import into a state in a scratch folder: the settings file is the
@@ -891,7 +893,7 @@ mod tests {
         let gamma = SETTINGS.iter().position(|d| d.key == "gamma").unwrap();
         let choice = SETTINGS[gamma].choices[0].text;
         let text = format!(
-            "[larp-settings]\nversion = 1\n[settings]\ngamma = {choice}\nbogus = 1\nresolution = D:\\x\n[menu]\nsee = 50\n"
+            "[potato-settings]\nversion = 1\n[settings]\ngamma = {choice}\nbogus = 1\nresolution = D:\\x\n[menu]\nsee = 50\n"
         );
         let outcome = apply(&mut s, plan(&parse(&text).unwrap()));
         let saved = std::fs::read_to_string(&path).unwrap_or_default();
@@ -910,7 +912,7 @@ mod tests {
         let adv = STARTS.iter().position(|d| d.key == "advisor").expect("advisor start option");
         let (v0, v1) = (STARTS[adv].values[0].0, STARTS[adv].values[1].0);
         let text = format!(
-            "[larp-settings]\nversion = 1\n[settings]\n{k} = default\n{k} = {first}\n\
+            "[potato-settings]\nversion = 1\n[settings]\n{k} = default\n{k} = {first}\n\
              [menu]\nsee = 10\nsee = 40\nadvisor = {v0}\nadvisor = {v1}\n\
              [controls]\nsensitivity = 1\nsensitivity = 2\nmove_up = Up\nmove_up = Down\n",
             k = def.key
@@ -926,7 +928,7 @@ mod tests {
         assert_eq!(planned.controls.binds, [("move_up", "Down".to_owned())]);
         assert_eq!(planned.count(), 1 + 1 + 1 + 2);
         // A later bad line is the one that counts: the earlier good value is not applied.
-        let text = "[larp-settings]\nversion = 1\n[menu]\nsee = 40\nsee = banana\n";
+        let text = "[potato-settings]\nversion = 1\n[menu]\nsee = 40\nsee = banana\n";
         let later = plan(&parse(text).unwrap());
         assert!(later.menu.is_empty());
         assert_eq!(later.skipped.len(), 1);
@@ -971,9 +973,9 @@ mod tests {
         let bare = Path::new("settings.ini");
         assert_eq!(bare.parent(), Some(Path::new("")));
         assert_eq!(absolute_clean(bare.parent().unwrap()), absolute_clean(&cwd));
-        let rel = absolute_clean(Path::new(r"sub\..\larp-settings-export.ini"));
+        let rel = absolute_clean(Path::new(r"sub\..\potato-settings-export.ini"));
         assert!(rel.is_absolute(), "{rel:?}");
-        assert_eq!(rel, absolute_clean(&cwd).join("larp-settings-export.ini"));
+        assert_eq!(rel, absolute_clean(&cwd).join("potato-settings-export.ini"));
         assert!(!rel.to_string_lossy().starts_with(r"\\?\"));
         #[cfg(windows)]
         {
@@ -985,8 +987,8 @@ mod tests {
     #[test]
     fn a_long_path_keeps_its_end_in_the_note() {
         assert_eq!(shorten_tail("short", 10), "short");
-        let s = shorten_tail(r"C:\Users\someone\AppData\Local\Game\larp-settings-export.ini", 30);
+        let s = shorten_tail(r"C:\Users\someone\AppData\Local\Game\potato-settings-export.ini", 30);
         assert_eq!(s.chars().count(), 30);
-        assert!(s.starts_with("...") && s.ends_with("larp-settings-export.ini"), "{s}");
+        assert!(s.starts_with("...") && s.ends_with("potato-settings-export.ini"), "{s}");
     }
 }

@@ -1493,7 +1493,8 @@ PSOut main(float4 sv_pos : SV_Position) {
         : tex_640.SampleLevel(s4, uv_scr, 0.0f).xyz;
     float3 ibl_s_sc = c_2a0.x * ibl_spec_raw;
 #ifdef POTATO_NO_RAYS
-    ibl_s_sc = potato_indoor_mirror(((open_tex2d_u(t0, 0x06c0u).Load(int3(px_u, py_u, 0)).y >> 3u) & 1u) != 0u, ibl_s_sc, c_2a0.y);
+    bool potato_in = ((open_tex2d_u(t0, 0x06c0u).Load(int3(px_u, py_u, 0)).y >> 3u) & 1u) != 0u;
+    ibl_s_sc = potato_no_ray_spec(potato_in, ibl_s_sc, c_2a0.x * ibl_diff_raw, rough_dfg, c_2a0.y);
 #endif
     float  ibl_s_lm = mad(asfloat(0x3d93a92au), ibl_s_sc.z, mad(asfloat(0x3e59999au), ibl_s_sc.x, asfloat(0x3f372474u) * ibl_s_sc.y));
     float3 ibl_s_ds = mad(desat_w, ibl_s_lm - ibl_s_sc, ibl_s_sc);
@@ -1510,6 +1511,9 @@ PSOut main(float4 sv_pos : SV_Position) {
             ? tex_720.SampleLevel(s4, uv_scr, 0.0f).xyz
             : tex_640.SampleLevel(s4, uv_scr, 0.0f).xyz;
         float3 ct_sc = c_2a0.x * ct_raw;
+#ifdef POTATO_NO_RAYS
+        ct_sc = potato_no_ray_spec(potato_in, ct_sc, c_2a0.x * ibl_diff_raw, rough_coat, c_2a0.y);
+#endif
         float  ct_lm = mad(asfloat(0x3d93a92au), ct_sc.z, mad(asfloat(0x3e59999au), ct_sc.x, asfloat(0x3f372474u) * ct_sc.y));
         float3 ct_ds = mad(desat_w, ct_lm - ct_sc, ct_sc);
         ind_diff *= om_ce;

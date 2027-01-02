@@ -98,6 +98,22 @@ pub enum Target {
     RayReconstruction,
     /// Opt-in DLSS Ray Reconstruction render preset (`larp_gpu::rr`): D (4), E (5), F (6).
     RayReconstructionPreset,
+    /// How much of the title's warm tint stays (`larp_hle::titlelook`), 0 to 1.
+    YellowFilter,
+    /// The title's darker edges of the picture: 0 off, 1 on.
+    DarkEdges,
+    /// The shimmer over hot ground: 0 off, 1 on.
+    HeatHaze,
+    /// Which weathers come: 0 the title's, 1 with rain that falls, 2 every type in turn.
+    WeatherLook,
+    /// The picture bluer or yellower (`larp_gpu::planes`): -1 to 1.
+    Warmth,
+    /// The picture's dark parts lighter (`larp_gpu::planes`): 0 to 0.3.
+    ShadowLift,
+    /// The width of both first-person views that have none of their own.
+    FirstPersonFov,
+    /// The width of the view from behind the player, on foot and driving. Default leaves the title's lens alone.
+    ThirdPersonFov,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
@@ -133,6 +149,13 @@ impl Target {
             Target::ColorFilter => Some("off"),
             Target::FilterVibrance | Target::FilterContrast => Some("0%"),
             Target::LightGlow => Some("35%"),
+            Target::YellowFilter => Some("100%"),
+            Target::DarkEdges | Target::HeatHaze => Some("on"),
+            Target::WeatherLook => Some("game"),
+            Target::Warmth => Some("0%"),
+            Target::ShadowLift => Some("off"),
+            Target::FirstPersonFov => Some("90"),
+            Target::ThirdPersonFov => Some("game"),
         }
     }
 
@@ -170,7 +193,15 @@ impl Target {
             | Target::FilterContrast
             | Target::FilterSharpen
             | Target::RayReconstruction
-            | Target::RayReconstructionPreset => false,
+            | Target::RayReconstructionPreset
+            | Target::YellowFilter
+            | Target::DarkEdges
+            | Target::HeatHaze
+            | Target::WeatherLook
+            | Target::Warmth
+            | Target::ShadowLift
+            | Target::FirstPersonFov
+            | Target::ThirdPersonFov => false,
         }
     }
 }
@@ -300,6 +331,8 @@ pub const RENAMED_KEYS: &[(&str, &str)] = &[
     ("ped_prop_max_texture_quality", "people_props_texture_limit"),
     ("vehicle_max_texture_quality", "vehicle_texture_limit"),
     ("weapon_max_texture_quality", "weapon_texture_limit"),
+    ("volumetric_lighting_quality", "volumetrics_lighting_quality"),
+    ("volumetric_full_resolution", "volumetrics_raymarch_resolution_unclamped"),
 ];
 
 /// The current key of a renamed option's old key; none for any other key.
@@ -320,6 +353,38 @@ const DENSITY_SCALE: &[Choice] = &[
     c("125%", 1.25),
     c("150%", 1.50),
 ];
+
+macro_rules! numbers {
+    ($($angle:literal),+ $(,)?) => {
+        &[$(c(stringify!($angle), $angle as f64)),+]
+    };
+}
+
+const PERCENT: &[Choice] = &[
+    c("0%", 0.00), c("5%", 0.05), c("10%", 0.10), c("15%", 0.15), c("20%", 0.20), c("25%", 0.25), c("30%", 0.30),
+    c("35%", 0.35), c("40%", 0.40), c("45%", 0.45), c("50%", 0.50), c("55%", 0.55), c("60%", 0.60), c("65%", 0.65),
+    c("70%", 0.70), c("75%", 0.75), c("80%", 0.80), c("85%", 0.85), c("90%", 0.90), c("95%", 0.95), c("100%", 1.00),
+];
+
+macro_rules! scene_levels {
+    ($($n:literal),+) => {
+        pub const DARKENING: &[Choice] = &[c("custom", -1.0), c("0%", 0.0), $(c(concat!($n, "%"), $n as f64 / 100.0)),+];
+        const TEMPERATURE: [Choice; 201] = {
+            let mut choices = [c("0%", 0.0); 201];
+            $(
+                choices[100 - $n] = c(concat!("-", $n, "%"), -($n as f64) / 100.0);
+                choices[100 + $n] = c(concat!("+", $n, "%"), $n as f64 / 100.0);
+            )+
+            choices
+        };
+    };
+}
+scene_levels!(
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50,
+    51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75,
+    76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100
+);
 
 /// Every option, in the order of the file and the menu. Left out of the
 /// title's graphics, advanced graphics and video parts: what the layer's
@@ -411,6 +476,110 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("LARP_FILTER_SHARPEN"),
+    },
+    Setting {
+        key: "yellow_filter",
+        page: Page::Picture,
+        label: "Yellow filter",
+        about: "How much of the game's warm yellow-green tint stays. 100% is the game's own look, 0% has none. (1.0.2.1)",
+        target: Target::YellowFilter,
+        choices: PERCENT,
+        when: When::Now,
+        env: Some("LARP_YELLOW_FILTER"),
+    },
+    Setting {
+        key: "dark_edges",
+        page: Page::Picture,
+        label: "Dark screen edges",
+        about: "Off: the top, the bottom and the sides of the picture are not darkened.",
+        target: Target::DarkEdges,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_DARK_EDGES"),
+    },
+    Setting {
+        key: "heat_haze",
+        page: Page::Picture,
+        label: "Heat haze",
+        about: "Off: the air over hot ground does not shimmer.",
+        target: Target::HeatHaze,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_HEAT_HAZE"),
+    },
+    Setting {
+        key: "weather",
+        page: Page::Picture,
+        label: "Weather",
+        about: "Rain: wet weathers bring rain that falls. Varied: every weather in turn too, seasons and story not followed.",
+        target: Target::WeatherLook,
+        choices: &[c("game", 0.0), c("rain", 1.0), c("varied", 2.0)],
+        when: When::Start("the title's code is patched for it once, before it runs"),
+        env: Some("LARP_WEATHER"),
+    },
+    Setting {
+        key: "color_temperature",
+        page: Page::Picture,
+        label: "Color temperature",
+        about: "Cool the scene toward blue or warm it toward yellow. At 0% the colors are unchanged. The separate interface keeps its own colors.",
+        target: Target::Warmth,
+        choices: &TEMPERATURE,
+        when: When::Now,
+        env: Some("LARP_COLOR_TEMPERATURE"),
+    },
+    Setting {
+        key: "shadow_lift",
+        page: Page::Picture,
+        label: "Gray shadow lift",
+        about: "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. In HDR black stays black as well.",
+        target: Target::ShadowLift,
+        choices: &[
+            c("off", 0.0),
+            c("10%", 0.03),
+            c("20%", 0.06),
+            c("30%", 0.09),
+            c("40%", 0.12),
+            c("50%", 0.15),
+            c("60%", 0.18),
+            c("70%", 0.21),
+            c("80%", 0.24),
+            c("90%", 0.27),
+            c("100%", 0.3),
+        ],
+        when: When::Now,
+        env: Some("LARP_SHADOW_LIFT"),
+    },
+    Setting {
+        key: "first_person_fov",
+        page: Page::Picture,
+        label: "First-person FOV",
+        about: "Base horizontal field of view at 16:9, on foot and driving, where those have no width of their own. Zoom still works.",
+        target: Target::FirstPersonFov,
+        choices: numbers![
+            70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+            80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+            90, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+            100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
+            110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120,
+        ],
+        when: When::Now,
+        env: Some("LARP_FIRST_PERSON_FOV"),
+    },
+    Setting {
+        key: "third_person_fov",
+        page: Page::Picture,
+        label: "Third-person FOV",
+        about: "Horizontal view at 16:9, on foot and in vehicles. 84 is about the game's own. Zoom still works.",
+        target: Target::ThirdPersonFov,
+        choices: numbers![
+            70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+            80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+            90, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+            100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
+            110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120,
+        ],
+        when: When::Now,
+        env: Some("LARP_THIRD_PERSON_FOV"),
     },
     Setting {
         key: "language",

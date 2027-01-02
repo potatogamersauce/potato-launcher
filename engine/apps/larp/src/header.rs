@@ -12,13 +12,9 @@
 
 use std::path::Path;
 
-/// The release this executable was built as (`LARP_BUILD` at compile time),
-/// or "dev".
+/// The release name shared with the overlay.
 pub fn build_name() -> &'static str {
-    match option_env!("LARP_BUILD") {
-        Some(name) if !name.trim().is_empty() => name.trim(),
-        _ => "dev",
-    }
+    larp_core::build_name()
 }
 
 /// The source commit `build.rs` found (`LARP_COMMIT`, else git's), or

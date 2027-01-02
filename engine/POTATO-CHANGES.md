@@ -281,3 +281,31 @@ else; the unchanged originals are beside them. Their licences are in `licences/`
   short moments they are off in ordinary play the mouse left the camera (since 5.0.7).
 - 2026-12-29, first person, `fpmenu.rs` (new), `firstperson.rs`, `gameinput.rs`: the title's camera menu (held d-pad down)
   shows its own prompt for first person, which switches the option as F7 does. From NativeFirstPerson 0.7.0 by 0xAuro.
+- 2026-12-29, textures, `dstorage.rs`: up to two loading threads run above the
+  game's threads while they fetch an urgent read (`LARP_DSTORAGE_LIFT=0`: off).
+  The idea is from the read shield of VODKA 0.9.1 (GPL-3.0); written anew.
+
+## 6.0.1 (2027-01-01 and 2027-01-02)
+
+Native PC is the engine in `native/`; its sources came with 6.0.0 and are changed here. Every change of behaviour has a switch.
+
+- Native, base: brought up to Tequila 1.1.0 (GPL-3.0-or-later): 4 GB tier, memory pressure, crash and Radeon fixes. Programs,
+  libraries and settings carry Potato's name.
+- Native, frame pacing: XeSS frame generation no longer locks the game at 15 frames a second. Our own hold of the title's tick
+  (`LARP_PC_REFLEX_XESS_FIX`), the time told to XeSS (`LARP_PC_XESS_PACE_FIX`), and the driver timing the frames from the start.
+- Native, cards without ray tracing: light from probes that keep what was last seen where their rays go (`LARP_LIGHT_BY_PROBES`),
+  all four sun shadow layers (`LARP_SUN_LAYERS`), shadow maps for lamps, cars and people (`LARP_NO_RAYS_MAPS`), shade in corners
+  (`LARP_LIGHT_CREASES`). From Darner / Aura (GPL-3.0-or-later).
+- Native, menu: Potato's own menu and performance panel, picture looks, lens effects, aim assist (`LARP_POTATO_LOOK`,
+  `LARP_POTATO_EFFECTS`, `LARP_AIM_ASSIST`).
+- Native, start: skips the intro videos when told to; no controller screen before there was a controller (`LARP_PC_QUIET_PAD_START`).
+- Both, warnings on the screen: once for ten seconds, or off (`LARP_ALERT_SECONDS`). The overlay names the engine.
+- Both: the menu's key can be changed (`LARP_MENU_KEY`); trophies with their names and pop-ups (`LARP_ACHIEVEMENTS`).
+- Classic, lamp shadows, `indirect.rs`: passes of more than 65,535 groups run in parts. What was over that was not drawn at all, so
+  lamps lit only a part of the picture above a straight line (`LARP_SPLIT_LAMPS`).
+- Classic, sun shadows: squares half in the sun no longer turn black (`LARP_SUN_TILE_PACK`, by nerofrizzy, by way of Tequila).
+- Classic, `settings.rs`: shadow maps in place of rays on cards without them (`LARP_NO_RAYS_MAPS`).
+- Classic: saves get their full wait above 30 frames a second (`LARP_BUFFER_DEADLINE`), shallow water at one speed
+  (`LARP_WATER_STEP`), street lamps from afar (`LARP_STREET_LAMPS`), width of the third-person view (`LARP_THIRD_PERSON_FOV`),
+  the picture, weather and view settings Native PC has (`LARP_TITLE_LOOK`).
+- Classic: a close asked for by Windows ends the game in order (`LARP_CLOSE_ENDS`); a cap for tests (`LARP_FRAME_CAP`).

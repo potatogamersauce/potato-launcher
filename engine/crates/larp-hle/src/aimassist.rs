@@ -74,15 +74,15 @@ pub unsafe fn install(base: usize) {
     tracing::info!(?asked, "aim assist: off while the keyboard and mouse are used, the title's own with a pad");
 }
 
-/// Once a frame of the title.
-pub fn frame() {
+/// Once a frame of the title. `pad`: what the player has in hand (`None`: nothing was used yet).
+pub fn frame(pad: Option<bool>) {
     let at = AT.load(Relaxed);
     if at == 0 {
         return;
     }
     let free = match ASKED.get() {
         Some(Asked::Off) => true,
-        _ => match crate::modules::gameinput::pad_in_hand() {
+        _ => match pad {
             Some(pad) => !pad,
             None => return,
         },

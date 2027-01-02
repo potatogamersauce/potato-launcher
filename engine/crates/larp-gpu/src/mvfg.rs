@@ -83,6 +83,7 @@ fn switches() -> u32 {
                 "mvflip" => 256,
                 "nopin" => 512,
                 "nonone" => 1024,
+                "noghost" => 2048,
                 "nofringe" => 0x8000_0000,
                 _ => 0,
             };
@@ -148,9 +149,135 @@ unsafe impl Send for Shared {}
 // SAFETY: as above.
 unsafe impl Sync for Shared {}
 
-fn shared(device: &ID3D12Device) -> Result<&'static Shared, String> {
-    static SHARED: OnceLock<Result<Shared, String>> = OnceLock::new();
-    SHARED.get_or_init(|| Shared::new(device)).as_ref().map_err(Clone::clone)
+/// Why [`Context::make`] or [`shared`] did not yield a ready MVFG context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MakeError {
+    /// Background shader compilation is still running; retry on a later frame.
+    Pending,
+    /// Compilation or D3D12 resource creation failed.
+    Failed(String),
+}
+
+impl std::fmt::Display for MakeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Pending => f.write_str("compiling shaders in the background"),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+enum CompileState {
+    Idle,
+    Compiling,
+    Ready,
+    Failed(String),
+}
+
+static READY: OnceLock<Shared> = OnceLock::new();
+static COMPILE_STATE: Mutex<CompileState> = Mutex::new(CompileState::Idle);
+
+fn parse_async_flag(value: Option<&std::ffi::OsStr>) -> bool {
+    value
+        .and_then(|v| v.to_str())
+        .map(str::trim)
+        .is_none_or(|v| {
+            v != "0"
+                && !v.eq_ignore_ascii_case("off")
+                && !v.eq_ignore_ascii_case("false")
+                && !v.eq_ignore_ascii_case("no")
+        })
+}
+
+/// Whether MVFG shaders compile on a background thread (`LARP_MVFG_ASYNC`, default on).
+fn async_compile_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = parse_async_flag(std::env::var_os("LARP_MVFG_ASYNC").as_deref());
+        tracing::info!(on, "MVFG frame generation: background shader compile (LARP_MVFG_ASYNC)");
+        on
+    })
+}
+
+fn shared_with<F>(
+    state: &mut CompileState,
+    async_mode: bool,
+    start_bg: F,
+    sync_build: impl FnOnce() -> Result<Shared, String>,
+) -> Result<(), MakeError>
+where
+    F: FnOnce() -> std::io::Result<()>,
+{
+    match state {
+        CompileState::Ready => Ok(()),
+        CompileState::Failed(why) => Err(MakeError::Failed(why.clone())),
+        CompileState::Compiling => Err(MakeError::Pending),
+        CompileState::Idle => {
+            if !async_mode {
+                match sync_build() {
+                    Ok(built) => {
+                        let _ = READY.set(built);
+                        *state = CompileState::Ready;
+                        Ok(())
+                    }
+                    Err(why) => {
+                        *state = CompileState::Failed(why.clone());
+                        Err(MakeError::Failed(why))
+                    }
+                }
+            } else {
+                *state = CompileState::Compiling;
+                match start_bg() {
+                    Ok(()) => Err(MakeError::Pending),
+                    Err(e) => {
+                        let why = format!("could not start background compiler thread ({e})");
+                        *state = CompileState::Failed(why.clone());
+                        Err(MakeError::Failed(why))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn shared(device: &ID3D12Device) -> Result<&'static Shared, MakeError> {
+    if let Some(s) = READY.get() {
+        return Ok(s);
+    }
+    let async_mode = async_compile_on();
+    let mut state = COMPILE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = READY.get() {
+        *state = CompileState::Ready;
+        return Ok(s);
+    }
+    let dev_for_thread = device.clone();
+    shared_with(
+        &mut state,
+        async_mode,
+        move || {
+            tracing::info!("MVFG frame generation: compiling {PASSES} passes in the background");
+            std::thread::Builder::new()
+                .name("mvfg-compile".to_owned())
+                .spawn(move || {
+                    let result = Shared::new(&dev_for_thread);
+                    let mut st = COMPILE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                    match result {
+                        Ok(built) => {
+                            let _ = READY.set(built);
+                            *st = CompileState::Ready;
+                            tracing::info!("MVFG frame generation: background compile ready");
+                        }
+                        Err(why) => {
+                            tracing::error!("MVFG frame generation: background compile failed ({why})");
+                            *st = CompileState::Failed(why);
+                        }
+                    }
+                })
+                .map(|_| ())
+        },
+        || Shared::new(device),
+    )?;
+    READY.get().ok_or_else(|| MakeError::Failed("MVFG shared state missing after build".to_owned()))
 }
 
 impl Shared {
@@ -354,12 +481,13 @@ fn write_format(format: DXGI_FORMAT) -> DXGI_FORMAT {
 
 impl Context {
     /// A context for pictures of `size` and `format`, from inputs of `render` at most.
-    pub(crate) fn make(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2]) -> Result<Context, String> {
-        let host = crate::host::host().ok_or("no host device")?;
+    pub(crate) fn make(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2]) -> Result<Context, MakeError> {
+        let host = crate::host::host().ok_or_else(|| MakeError::Failed("no host device".to_owned()))?;
         shared(&host.device)?;
         let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         let state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        let dilated = make_resource(&texture_desc(render, DXGI_FORMAT_R16G16B16A16_FLOAT, uav), state, "the dilated motion")?;
+        let dilated = make_resource(&texture_desc(render, DXGI_FORMAT_R16G16B16A16_FLOAT, uav), state, "the dilated motion")
+            .map_err(MakeError::Failed)?;
         let elements = u64::from(render[0].max(1)) * u64::from(render[1].max(1));
         let keys_desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -373,13 +501,17 @@ impl Context {
             Flags: uav,
             ..Default::default()
         };
-        let keys = make_resource(&keys_desc, state, "the scatter keys")?;
+        let keys = make_resource(&keys_desc, state, "the scatter keys").map_err(MakeError::Failed)?;
         let mut levels = Vec::with_capacity(LEVELS + 1);
         for l in 0..=LEVELS {
             let s = active_mip_size(render, l);
-            levels.push(make_resource(&texture_desc(s, DXGI_FORMAT_R16G16B16A16_FLOAT, uav), state, "a motion level")?);
+            levels.push(
+                make_resource(&texture_desc(s, DXGI_FORMAT_R16G16B16A16_FLOAT, uav), state, "a motion level")
+                    .map_err(MakeError::Failed)?,
+            );
         }
-        let picture = make_resource(&texture_desc(size, format, D3D12_RESOURCE_FLAG_NONE), HISTORY_REST, "the picture before")?;
+        let picture = make_resource(&texture_desc(size, format, D3D12_RESOURCE_FLAG_NONE), HISTORY_REST, "the picture before")
+            .map_err(MakeError::Failed)?;
         let memory = 8 * u64::from(render[0]) * u64::from(render[1]) * 2 + elements * 4 + 4 * u64::from(size[0]) * u64::from(size[1]);
         Ok(Context {
             size,
@@ -405,7 +537,7 @@ impl Context {
     pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<Vec<ID3D12Resource>, String> {
         let host = crate::host::host().ok_or("no host device")?;
         let device = &host.device;
-        let shared = shared(device)?;
+        let shared = shared(device).map_err(|e| e.to_string())?;
         if f.size != self.size || f.format != self.format || f.render[0] > self.render[0] || f.render[1] > self.render[1] {
             return Err(format!(
                 "the frame ({}x{} format {}, render {}x{}) does not fit the context",
@@ -602,7 +734,7 @@ impl Context {
     }
 }
 
-/// Whether [`interface`] can run: its shader compiled (the first call compiles it).
+/// Whether [`interface`] can run without blocking (starts background compile if idle).
 pub(crate) fn interface_ready() -> bool {
     crate::host::host().is_some_and(|host| shared(&host.device).is_ok())
 }
@@ -622,7 +754,7 @@ pub(crate) fn interface(
 ) -> Result<(), String> {
     let host = crate::host::host().ok_or("no host device")?;
     let device = &host.device;
-    let shared = shared(device)?;
+    let shared = shared(device).map_err(|e| e.to_string())?;
     // SAFETY: live resources.
     let (a, b) = unsafe { (picture.GetDesc(), hudless.GetDesc()) };
     if (a.Width, a.Height) != (b.Width, b.Height) || read_format(a.Format) != read_format(b.Format) {
@@ -805,5 +937,67 @@ mod tests {
         }
         assert_eq!(post_pass_uavs(RESOLVE, 0, true), &[UavTarget::Keys, UavTarget::Level(0)]);
         assert_eq!(post_pass_uavs(RESOLVE, 0, false), &[]);
+    }
+
+    #[test]
+    fn mvfg_async_flag_defaults_on_and_respects_off_values() {
+        use std::ffi::OsStr;
+        assert!(super::parse_async_flag(None));
+        assert!(super::parse_async_flag(Some(OsStr::new(""))));
+        assert!(super::parse_async_flag(Some(OsStr::new("1"))));
+        assert!(super::parse_async_flag(Some(OsStr::new("on"))));
+        for off in ["0", "off", "OFF", "false", "no", " 0 "] {
+            assert!(!super::parse_async_flag(Some(OsStr::new(off))), "{off:?} should disable async compile");
+        }
+    }
+
+    #[test]
+    fn mvfg_async_state_machine_returns_pending_without_failing() {
+        use super::{CompileState, MakeError, shared_with};
+        let mut st = CompileState::Idle;
+        let mut spawned = 0u32;
+        let r1 = shared_with(
+            &mut st,
+            true,
+            || {
+                spawned += 1;
+                Ok(())
+            },
+            || panic!("sync build must not run in async mode"),
+        );
+        assert_eq!(r1, Err(MakeError::Pending));
+        assert_eq!(spawned, 1);
+
+        let r2 = shared_with(
+            &mut st,
+            true,
+            || {
+                spawned += 1;
+                Ok(())
+            },
+            || panic!("sync build must not run while compiling"),
+        );
+        assert_eq!(r2, Err(MakeError::Pending));
+        assert_eq!(spawned, 1, "must not spawn a second compiler thread");
+
+        st = CompileState::Failed("boom".to_owned());
+        assert_eq!(
+            shared_with(&mut st, true, || Ok(()), || Err("x".to_owned())),
+            Err(MakeError::Failed("boom".to_owned()))
+        );
+    }
+
+    #[test]
+    fn mvfg_async_spawn_error_becomes_failed() {
+        use super::{CompileState, MakeError, shared_with};
+        let mut st = CompileState::Idle;
+        let res = shared_with(
+            &mut st,
+            true,
+            || Err(std::io::Error::other("no thread")),
+            || panic!("sync build must not run in async mode"),
+        );
+        assert!(matches!(res, Err(MakeError::Failed(_))));
+        assert!(matches!(st, CompileState::Failed(_)));
     }
 }

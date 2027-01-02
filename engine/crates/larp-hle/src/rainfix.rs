@@ -27,6 +27,13 @@ pub fn set(on: bool) {
     ON.store(on, Ordering::Release);
 }
 
+/// The player wants weather with rain that falls (`weather`), whatever [`set`] says.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+pub fn ask(rain: bool) {
+    ASKED.store(rain, Ordering::Release);
+}
+
 /// The hook is about to be placed in the image at `base`. Call before it.
 pub fn hooked(base: usize, table: &'static RainFix) {
     let _ = AT.set((base, table));
@@ -220,7 +227,7 @@ pub unsafe fn updated() {
         && let Ok(mut s) = STATE.try_lock()
     {
         // SAFETY: the caller's.
-        unsafe { update(&mut s, base, table, ON.load(Ordering::Acquire)) };
+        unsafe { update(&mut s, base, table, ON.load(Ordering::Acquire) || ASKED.load(Ordering::Acquire)) };
     }
 }
 

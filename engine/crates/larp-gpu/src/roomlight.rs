@@ -68,8 +68,9 @@ pub(crate) fn role(hash: &str) -> Option<Role> {
 }
 
 /// The bounced light's share, the bounds of air, alpha and reflections, and the scene's mean light from which
-/// the bounced light is whole (0 for always).
-const USUAL: [f32; 5] = [0.85, 0.5, 1.0, 0.7, 0.3];
+/// the bounced light is whole (0 for always). Tuned conservatively for Non-RT interiors so bright sky leaks
+/// and hair highlights do not blow out walls or faces.
+const USUAL: [f32; 5] = [0.65, 0.35, 0.65, 0.5, 0.25];
 
 fn parse(set: &str) -> Option<[f32; 5]> {
     if set.trim().eq_ignore_ascii_case("off") {
@@ -532,6 +533,10 @@ fn pass() -> Option<&'static Pass> {
     static PASS: OnceLock<Option<Pass>> = OnceLock::new();
     PASS.get_or_init(|| {
         make()
+            .inspect(|_| {
+                let [bounce, air, alpha, reflect, dark] = set();
+                tracing::info!(bounce, air, alpha, reflect, dark, "light in rooms: active (Non-RT)");
+            })
             .inspect_err(|error| tracing::warn!(%error, "light in rooms: its passes cannot be made; rooms keep the sky's light"))
             .ok()
     })
@@ -584,7 +589,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         w,
         h,
         follow.to_bits(),
-        (if role == Role::Reflect { reflect } else { 4.0 }).to_bits(),
+        (if role == Role::Reflect { reflect } else { 2.2 }).to_bits(),
         (if role == Role::Alpha { alpha } else { air }).to_bits(),
         3f32.to_bits(),
         0.5f32.to_bits(),
@@ -604,7 +609,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         l.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
         l.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
         let run = |pso: &ID3D12PipelineState, x: u32, y: u32, z: u32| {
-            l.SetPipelineState(pso);
+            crate::pipeset::set(l, pso);
             l.Dispatch(x, y, z);
             wait(list);
         };

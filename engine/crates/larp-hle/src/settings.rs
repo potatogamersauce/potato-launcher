@@ -399,7 +399,15 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::FilterStrength => parse_scale_env(&text, 0.0, 1.0),
         Target::FilterVibrance => parse_scale_env(&text, -0.20, 0.40),
         Target::LightGlow => parse_scale_env(&text, 0.0, 1.0),
-        Target::FovOnFoot | Target::FovInVehicle => text.trim().parse::<f64>().ok().filter(|n| (70.0..=120.0).contains(n)),
+        Target::YellowFilter => parse_scale_env(&text, 0.0, 1.0),
+        Target::Warmth => parse_scale_env(&text, -1.0, 1.0),
+        Target::ShadowLift | Target::WeatherLook => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::DarkEdges | Target::HeatHaze => match text.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "no" => Some(0.0),
+            "1" | "on" | "true" | "yes" => Some(1.0),
+            _ => None,
+        },
+        Target::FirstPersonFov | Target::ThirdPersonFov | Target::FovOnFoot | Target::FovInVehicle => text.trim().parse::<f64>().ok().filter(|n| (70.0..=120.0).contains(n)),
         Target::DistanceBlur | Target::DistanceHaze => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         Target::FilterContrast => parse_scale_env(&text, -0.15, 0.25),
         Target::FilterSharpen => match text.trim() {
@@ -442,7 +450,16 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
-        Target::FovOnFoot | Target::FovInVehicle => crate::fpfov::set(target == Target::FovInVehicle, value.map_or(crate::fpfov::WIDTH, |v| v as f32)),
+        Target::FovOnFoot | Target::FovInVehicle => crate::fpfov::set(target == Target::FovInVehicle, value.map(|v| v as f32)),
+        Target::FirstPersonFov => crate::fpfov::set_both(value.map(|v| v as f32)),
+        Target::ThirdPersonFov => crate::fpfov::set_behind(value.map(|v| v as f32)),
+        Target::YellowFilter => crate::titlelook::color_filter::set(value.map(|v| v as f32)),
+        Target::DarkEdges => crate::titlelook::keep_edges(value != Some(0.0)),
+        Target::HeatHaze => crate::titlelook::keep_haze(value != Some(0.0)),
+        // (Counts from the start on: `titlelook::install` and the rain fix ask for it.)
+        Target::WeatherLook => crate::rainfix::ask(value == Some(1.0)),
+        Target::Warmth => larp_gpu::planes::ask_warmth(value.unwrap_or(0.0)),
+        Target::ShadowLift => larp_gpu::planes::ask_lift(value.unwrap_or(0.0)),
         Target::RainFix => crate::rainfix::set(value != Some(0.0)),
         Target::Language => {
             const LANG_TAGS: [&str; 11] =
@@ -534,6 +551,14 @@ fn ours_status(target: Target) -> String {
         | Target::FilterContrast
         | Target::FilterSharpen
         | Target::RayReconstructionPreset
+        | Target::YellowFilter
+        | Target::DarkEdges
+        | Target::HeatHaze
+        | Target::WeatherLook
+        | Target::Warmth
+        | Target::ShadowLift
+        | Target::FirstPersonFov
+        | Target::ThirdPersonFov
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -700,6 +725,13 @@ fn save(path: &Path, text: &str) -> std::io::Result<()> {
     let new = path.with_extension("ini.new");
     std::fs::write(&new, text)?;
     std::fs::rename(&new, path)
+}
+
+/// The value an option of ours has now (`None`: its default), by its variable or the file.
+pub(crate) fn wanted(target: Target) -> Option<f64> {
+    let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let opt = state.as_ref()?.opts.iter().find(|o| o.def.target == target)?;
+    env(opt.def).map(|(_, v)| v).or_else(|| opt.wanted.map(|i| opt.def.choices[i].value))
 }
 
 /// Reads the settings file at `path`, writing it with its defaults first
@@ -1076,6 +1108,9 @@ mod count {
     }
 }
 
+/// The title's ray-traced shadows: with rays that find nothing, lamps, cars and people would have none at all.
+const TRACED: [&str; 4] = ["rt_directional_shadows", "rt_local_shadows", "rt_lod_light_shadows", "rt_dynamic_shadows"];
+
 /// Reads a field of a settings block.
 ///
 /// # Safety
@@ -1153,7 +1188,15 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FilterContrast
             | Target::FilterSharpen
             | Target::RayReconstruction
-            | Target::RayReconstructionPreset => None,
+            | Target::RayReconstructionPreset
+            | Target::YellowFilter
+            | Target::DarkEdges
+            | Target::HeatHaze
+            | Target::WeatherLook
+            | Target::Warmth
+            | Target::ShadowLift
+            | Target::FirstPersonFov
+            | Target::ThirdPersonFov => None,
         }
     }
 }
@@ -1216,7 +1259,15 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FilterContrast
             | Target::FilterSharpen
             | Target::RayReconstruction
-            | Target::RayReconstructionPreset => {}
+            | Target::RayReconstructionPreset
+            | Target::YellowFilter
+            | Target::DarkEdges
+            | Target::HeatHaze
+            | Target::WeatherLook
+            | Target::Warmth
+            | Target::ShadowLift
+            | Target::FirstPersonFov
+            | Target::ThirdPersonFov => {}
         }
     }
 }
@@ -1341,6 +1392,7 @@ pub unsafe fn applying(block: *mut u8) {
         std::env::var("LARP_VOL_RAYMARCH_LOW").as_deref(),
         Ok("1" | "on" | "true" | "yes")
     );
+    let no_rays_maps = larp_core::switch::on("LARP_NO_RAYS_MAPS");
     let mut ours = Vec::new();
     for o in &mut s.opts {
         let eff_written = if extreme_tune && o.def.key == "object_detail_distance" && !crate::guard::own(o.def.key) {
@@ -1351,6 +1403,8 @@ pub unsafe fn applying(block: *mut u8) {
             o.written()
         };
         let eff_written = guarded(o, eff_written);
+        // What the title would trace is drawn as maps where nothing is traced (`LARP_NO_RAYS_MAPS=1`; Darner / Aura 2.0.0, GPL-3.0-or-later).
+        let eff_written = if no_rays_maps && TRACED.contains(&o.def.key) { Some(0.0) } else { eff_written };
         if o.def.key == "object_detail_distance" {
             lod_want(eff_written);
         }
@@ -1471,7 +1525,7 @@ pub unsafe fn asking(manager: usize) {
     count::asked();
     crate::guard::frame();
     watched_file();
-    crate::aimassist::frame();
+    crate::aimassist::frame(crate::modules::gameinput::pad_in_hand());
     let stepped = crate::guard::take_changed();
     if !stepped && !QUEUED.load(Ordering::Acquire) {
         return;

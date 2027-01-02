@@ -2121,8 +2121,9 @@ impl Store {
         }
         let Some([heaps, taken]) = crate::texheap::bytes() else { return };
         let mut free = heaps.saturating_sub(taken) + going;
-        // Potato: a small reserve stays even over the budget (`kept_floor_for`).
-        let floor = kept_floor_for(kept_floor(), self.limit, dedicated);
+        // Potato: 4 GiB keeps a 96 MiB working-set floor; 6 GiB decays
+        // 64 -> 32 -> 16 -> 0 MiB under raw VRAM pressure (AMER v7.0.0).
+        let floor = kept_floor_for(kept_floor(), self.limit, dedicated, f.used, f.target(), f.budget);
         while free < asked && self.kept_bytes > floor {
             let Some(bytes) = self.drop_oldest(frame) else { break };
             free += bytes;
@@ -2241,19 +2242,54 @@ fn kept_limit_for(target: Option<u64>, cap: Option<u64>, dedicated: u64) -> u64 
     }
 }
 
-/// What [`Store::trim`] leaves kept however far the card is over its target
-/// (Potato, 2026-12-25). A 4 GiB card is over it for a whole session, so
-/// without a floor nothing is ever kept: driving through the city dropped
-/// 18,000 textures in 30 s and read, detiled and uploaded nine of ten of
-/// them again. Of 0, 64, 96 and 160 MiB, 96 was fastest on a 4 GiB laptop
-/// card, turning on the spot in the city: the longest pause 53 ms, not 79.
-/// `LARP_KEPT_FLOOR_MB` sets it; never more than the ceiling.
-fn kept_floor_for(floor: Option<u64>, limit: u64, dedicated: u64) -> u64 {
-    let on_4gb = dedicated != 0 && dedicated < crate::cardmem::CARD_4GB_UNDER;
-    floor.unwrap_or(if on_4gb { CARD_4GB_KEPT_FLOOR } else { 0 }).min(limit)
+/// Pressure-aware kept-mip floor for [`Store::trim`]:
+/// - **`<= 4 GiB`**: keeps Potato's verified persistent `96 MiB` floor so
+///   4 GiB cards don't thrash NVMe/detile while running continuously over budget.
+/// - **`6 GiB` (`5–7 GiB`)**: 4-zone raw-VRAM decay (AMER v7.0.0, GPL-3.0-or-later,
+///   Moriz Brasco): `64 -> 32 -> 16 -> 0 MiB` before the WDDM cliff.
+/// - **`>= 8 GiB` / unknown**: `0`.
+/// `LARP_KEPT_FLOOR_MB` sets an explicit override on any card (never more than `limit`).
+fn kept_floor_for(
+    floor: Option<u64>,
+    limit: u64,
+    dedicated: u64,
+    raw_used: u64,
+    target: u64,
+    budget: u64,
+) -> u64 {
+    if limit == 0 {
+        return 0;
+    }
+    if let Some(explicit) = floor {
+        return explicit.min(limit);
+    }
+    if dedicated == 0 {
+        return 0;
+    }
+    if dedicated < crate::cardmem::CARD_4GB_UNDER {
+        return CARD_4GB_KEPT_FLOOR.min(limit);
+    }
+    if dedicated >= TINY_CARD {
+        return 0;
+    }
+    let step2_ceiling = budget.saturating_sub(CARD_6GB_FLOOR_STEP2_MARGIN).max(target);
+    let zero_ceiling = budget.saturating_sub(CARD_6GB_FLOOR_ZERO_MARGIN).max(step2_ceiling);
+    let adaptive = if raw_used <= target {
+        CARD_6GB_KEPT_FLOOR
+    } else if raw_used <= step2_ceiling {
+        CARD_6GB_KEPT_FLOOR / 2
+    } else if raw_used <= zero_ceiling {
+        CARD_6GB_KEPT_FLOOR / 4
+    } else {
+        0
+    };
+    adaptive.min(limit)
 }
 
 const CARD_4GB_KEPT_FLOOR: u64 = CARD_4GB_KEPT_LIMIT;
+const CARD_6GB_KEPT_FLOOR: u64 = 64 << 20;
+const CARD_6GB_FLOOR_STEP2_MARGIN: u64 = 64 << 20;
+const CARD_6GB_FLOOR_ZERO_MARGIN: u64 = 48 << 20;
 
 /// `LARP_KEPT_FLOOR_MB=<n>`: [`kept_floor_for`], in MiB.
 fn kept_floor() -> Option<u64> {
@@ -2293,16 +2329,31 @@ mod kept_cap_tests {
     #[test]
     fn a_4_gib_card_keeps_a_reserve_over_its_budget_and_others_none() {
         let limit = CARD_4GB_KEPT_LIMIT;
-        assert_eq!(kept_floor_for(None, limit, 4 << 30), CARD_4GB_KEPT_FLOOR);
-        assert_eq!(kept_floor_for(None, limit, (4 << 30) - (176 << 20)), CARD_4GB_KEPT_FLOOR);
-        // Bigger cards, and one whose memory is not known, drop all as before.
-        assert_eq!(kept_floor_for(None, TINY_CARD_KEPT_LIMIT, 6 << 30), 0);
-        assert_eq!(kept_floor_for(None, 320 << 20, 0), 0);
+        let (target, budget) = (4896 << 20, 5152 << 20);
+        assert_eq!(kept_floor_for(None, limit, 4 << 30, 4500 << 20, 3100 << 20, 3367 << 20), CARD_4GB_KEPT_FLOOR);
+        assert_eq!(
+            kept_floor_for(None, limit, (4 << 30) - (176 << 20), 4500 << 20, 3100 << 20, 3367 << 20),
+            CARD_4GB_KEPT_FLOOR
+        );
+        // 6 GiB decays 64 -> 32 -> 16 -> 0 MiB as raw VRAM approaches the WDDM cliff.
+        assert_eq!(kept_floor_for(None, TINY_CARD_KEPT_LIMIT, 6 << 30, target, target, budget), 64 << 20);
+        assert_eq!(
+            kept_floor_for(None, TINY_CARD_KEPT_LIMIT, 6 << 30, budget - (64 << 20), target, budget),
+            32 << 20
+        );
+        assert_eq!(
+            kept_floor_for(None, TINY_CARD_KEPT_LIMIT, 6 << 30, budget - (48 << 20), target, budget),
+            16 << 20
+        );
+        assert_eq!(kept_floor_for(None, TINY_CARD_KEPT_LIMIT, 6 << 30, budget - (40 << 20), target, budget), 0);
+        // 8 GiB+ and unknown cards drop all as before.
+        assert_eq!(kept_floor_for(None, 320 << 20, 8 << 30, 4000 << 20, 6000 << 20, 7000 << 20), 0);
+        assert_eq!(kept_floor_for(None, 320 << 20, 0, 4000 << 20, 6000 << 20, 7000 << 20), 0);
         // Named: on any card, and never more than the ceiling; 0 turns it off.
-        assert_eq!(kept_floor_for(Some(64 << 20), 320 << 20, 8 << 30), 64 << 20);
-        assert_eq!(kept_floor_for(Some(0), limit, 4 << 30), 0);
-        assert_eq!(kept_floor_for(Some(1 << 30), limit, 4 << 30), limit);
-        assert_eq!(kept_floor_for(None, 0, 4 << 30), 0);
+        assert_eq!(kept_floor_for(Some(64 << 20), 320 << 20, 8 << 30, 6500 << 20, 6000 << 20, 7000 << 20), 64 << 20);
+        assert_eq!(kept_floor_for(Some(0), limit, 4 << 30, 4500 << 20, 3100 << 20, 3367 << 20), 0);
+        assert_eq!(kept_floor_for(Some(1 << 30), limit, 4 << 30, 4500 << 20, 3100 << 20, 3367 << 20), limit);
+        assert_eq!(kept_floor_for(None, 0, 4 << 30, 4500 << 20, 3100 << 20, 3367 << 20), 0);
     }
 
     #[test]
@@ -2469,9 +2520,33 @@ const COMPACT_HEAP_COOLDOWN: u64 = 120;
 /// (`COMPACT_MOST_REFUSED`) or produces only refusals, preventing repeated
 /// futile copy churn while `over_target` keeps compaction hysteresis armed.
 const COMPACT_REFUSED_BACKOFF: u64 = 120;
+/// Maximum exponent applied to [`COMPACT_REFUSED_BACKOFF`] on consecutive
+/// zero-progress passes (`120 << 5 = 3840` submissions, ~64-128 s).
+const COMPACT_BACKOFF_MAX_SHIFT: u32 = 5;
 
 static COMPACT_LOOKS: AtomicU64 = AtomicU64::new(0);
 static COMPACT_NEXT_ALLOWED: AtomicU64 = AtomicU64::new(0);
+static COMPACT_REFUSAL_STREAK: AtomicU64 = AtomicU64::new(0);
+
+fn compact_backoff_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_COMPACT_BACKOFF")
+            .ok()
+            .map(|v| v.trim().to_ascii_lowercase())
+            .is_none_or(|v| v != "0" && v != "off" && v != "false" && v != "no");
+        tracing::info!(on, "mips: exponential compaction refusal backoff (LARP_COMPACT_BACKOFF)");
+        on
+    })
+}
+
+fn compact_backoff(streak: u64, enabled: bool) -> u64 {
+    if !enabled {
+        return COMPACT_REFUSED_BACKOFF;
+    }
+    let shift = streak.min(u64::from(COMPACT_BACKOFF_MAX_SHIFT)) as u32;
+    COMPACT_REFUSED_BACKOFF << shift
+}
 /// Since the start: textures moved and their bytes, kept ones dropped from
 /// sparse heaps, moves refused.
 static COMPACTED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
@@ -2553,11 +2628,19 @@ fn compact_look() {
     drop(cooled);
     if refused >= COMPACT_MOST_REFUSED || (placed.is_empty() && refused > 0) {
         crate::texheap::compaction_cool_down();
-        COMPACT_NEXT_ALLOWED.store(now.saturating_add(COMPACT_REFUSED_BACKOFF), Relaxed);
+        let streak = if placed.is_empty() {
+            COMPACT_REFUSAL_STREAK.fetch_add(1, Relaxed)
+        } else {
+            COMPACT_REFUSAL_STREAK.store(0, Relaxed);
+            0
+        };
+        let wait = compact_backoff(streak, compact_backoff_on());
+        COMPACT_NEXT_ALLOWED.store(now.saturating_add(wait), Relaxed);
     }
     if placed.is_empty() {
         return;
     }
+    COMPACT_REFUSAL_STREAK.store(0, Relaxed);
     let (moved, bytes) = with_mips(|m| {
         let (mut moved, mut bytes) = (0u64, 0u64);
         for (g, new, count, size) in placed {
@@ -3742,5 +3825,15 @@ mod pool_burst_tests {
         let (big_class, big_cap) = class_of(POOL_BYTES).expect("POOL_BYTES fits");
         assert!(pool.give(big_class, big_cap, 0x2000));
         assert!(!pool.give(class, cap, 0x3000));
+    }
+
+    #[test]
+    fn compact_backoff_doubles_up_to_cap_and_respects_disable() {
+        assert_eq!(compact_backoff(0, true), COMPACT_REFUSED_BACKOFF);
+        assert_eq!(compact_backoff(1, true), COMPACT_REFUSED_BACKOFF * 2);
+        assert_eq!(compact_backoff(2, true), COMPACT_REFUSED_BACKOFF * 4);
+        assert_eq!(compact_backoff(5, true), COMPACT_REFUSED_BACKOFF * 32);
+        assert_eq!(compact_backoff(99, true), COMPACT_REFUSED_BACKOFF * 32);
+        assert_eq!(compact_backoff(5, false), COMPACT_REFUSED_BACKOFF);
     }
 }

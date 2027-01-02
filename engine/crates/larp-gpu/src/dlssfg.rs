@@ -1609,17 +1609,18 @@ impl View {
     }
 }
 
-/// `LARP_FG_TURN_RESET` (degrees, default off): when the camera's forward
-/// axis turns more than this between two of the title's frames on MVFG,
-/// the generation is reset so fast turns do not show smeared warps.
-fn turned_too_far(earlier: &View, view: &View) -> bool {
+/// `LARP_FG_TURN_RESET` (degrees, default 25): when the camera's forward
+/// axis turns more than this between two of the title's frames on any
+/// generator, history is reset so camera cuts/whips do not smear or ghost.
+/// Set `LARP_FG_TURN_RESET=0` to disable.
+pub(crate) fn forward_turned_too_far(a: [f32; 3], b: [f32; 3]) -> bool {
     static LIMIT: OnceLock<f32> = OnceLock::new();
     let limit = *LIMIT.get_or_init(|| {
-        let degrees = std::env::var("LARP_FG_TURN_RESET")
-            .ok()
-            .and_then(|v| v.trim().parse::<f32>().ok())
-            .filter(|d| d.is_finite() && *d > 0.0)
-            .unwrap_or(0.0);
+        let degrees = match std::env::var("LARP_FG_TURN_RESET").ok().as_deref().map(str::trim) {
+            Some("") | None => 25.0,
+            Some(v) if ["0", "off", "false", "no"].iter().any(|off| v.eq_ignore_ascii_case(off)) => 0.0,
+            Some(v) => v.parse::<f32>().ok().filter(|d| d.is_finite() && *d >= 0.0).unwrap_or(25.0),
+        };
         if degrees > 0.0 {
             tracing::info!("frame generation: reset when camera turns more than {degrees} degrees a frame (LARP_FG_TURN_RESET)");
         }
@@ -1628,7 +1629,6 @@ fn turned_too_far(earlier: &View, view: &View) -> bool {
     if limit <= 0.0 {
         return false;
     }
-    let (a, b) = (earlier.axes()[2], view.axes()[2]);
     let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt() * (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
     if !(len > 0.0) {
@@ -1636,6 +1636,10 @@ fn turned_too_far(earlier: &View, view: &View) -> bool {
     }
     let cos = (dot / len).clamp(-1.0, 1.0);
     cos.acos().to_degrees() > limit
+}
+
+fn turned_too_far(earlier: &View, view: &View) -> bool {
+    forward_turned_too_far(earlier.axes()[2], view.axes()[2])
 }
 
 /// A list of ours and its allocator, our fence's value behind its last
@@ -2757,8 +2761,16 @@ fn a_list_whose_recording_failed_is_never_tried_again() {
     assert_eq!(lists, [(2, 2), (3, u64::MAX)]);
 }
 
+/// Outcome of attempting to create a frame-generation feature.
+enum MakeFeature {
+    Ready(Arc<Feature>),
+    /// Async backend compilation is still in progress; retry next frame without refusing.
+    Pending,
+    Refused,
+}
+
 /// Makes the feature `made` names (NGX's on `list`).
-fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Option<Feature> {
+fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> MakeFeature {
     let _zone = larp_tracy::zone!("frame generation: make the feature");
     let (picture, render) = (made.picture, made.render);
     // (What the feature takes of the card is in no pool of the account:
@@ -2770,7 +2782,10 @@ fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Option<Feature>
     };
     memory("right before the frame generation feature is made");
     let of = match made.generator {
-        Generator::Dlss => make_ngx(list, picture, render).map(Of::Ngx),
+        Generator::Dlss => match make_ngx(list, picture, render) {
+            Some(ngx) => Of::Ngx(ngx),
+            None => return MakeFeature::Refused,
+        },
         generator @ (Generator::Fsr | Generator::Ditto) => match crate::fsrfg::Context::make(
             generator.library(),
             [picture.0, picture.1],
@@ -2778,7 +2793,7 @@ fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Option<Feature>
             render,
             made.flags,
         ) {
-            Ok(context) => Some(Of::Fsr(context)),
+            Ok(context) => Of::Fsr(context),
             Err(why) => {
                 tracing::error!(
                     picture = format_args!("{}x{} format {}", picture.0, picture.1, picture.2),
@@ -2787,23 +2802,33 @@ fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Option<Feature>
                     "{} frame generation: {why}; the title's frames are presented as they are",
                     generator.name()
                 );
-                None
+                return MakeFeature::Refused;
             }
         },
         Generator::Mvfg => match crate::mvfg::Context::make([picture.0, picture.1], DXGI_FORMAT(picture.2), render) {
-            Ok(context) => Some(Of::Mvfg(context)),
-            Err(why) => {
+            Ok(context) => Of::Mvfg(context),
+            Err(crate::mvfg::MakeError::Pending) => {
+                static SAID: AtomicBool = AtomicBool::new(false);
+                if !SAID.swap(true, Relaxed) {
+                    tracing::info!(
+                        picture = format_args!("{}x{} format {}", picture.0, picture.1, picture.2),
+                        render = format_args!("{}x{}", render[0], render[1]),
+                        "MVFG frame generation: compiling shaders in the background; presenting plain frames until ready"
+                    );
+                }
+                return MakeFeature::Pending;
+            }
+            Err(crate::mvfg::MakeError::Failed(why)) => {
                 tracing::error!(
                     picture = format_args!("{}x{} format {}", picture.0, picture.1, picture.2),
                     render = format_args!("{}x{}", render[0], render[1]),
                     "MVFG frame generation: {why}; the title's frames are presented as they are"
                 );
-                None
+                return MakeFeature::Refused;
             }
         },
     };
     memory("right after the frame generation feature is made");
-    let of = of?;
     FEATURES[made.generator.index()].fetch_add(1, Relaxed);
     match &of {
         Of::Ngx(_) => tracing::info!(
@@ -2834,7 +2859,7 @@ fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Option<Feature>
             "MVFG frame generation: context made"
         ),
     }
-    Some(Feature { of, made_for: made })
+    MakeFeature::Ready(Arc::new(Feature { of, made_for: made }))
 }
 
 /// Makes NGX's feature on `list` for pictures of `picture` and inputs of
@@ -3425,13 +3450,15 @@ pub(crate) fn present(
         );
         return aside(p, failed);
     };
+    let stalled = p.step > Duration::from_millis(160);
     let reset = p.anew
         || inputs.reset
         || p.earlier.is_none()
-        || (generator == Generator::Mvfg && p.earlier.as_ref().is_some_and(|e| turned_too_far(e, &view)));
+        || stalled
+        || p.earlier.as_ref().is_some_and(|e| turned_too_far(e, &view));
     let earlier = p.earlier.unwrap_or(view);
     let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
-    let mut made = None;
+    let mut made: Option<MakeFeature> = None;
     // Why the generation failed, if it did.
     let mut failure: Option<String> = None;
     let mut mvfg_retired = Vec::new();
@@ -3439,10 +3466,11 @@ pub(crate) fn present(
     // Clamp frame_ms (4..160 ms) so Alt+Tab / load pauses never feed multi-second
     // deltas into FSR 3.1.6 optical flow / disocclusion history.
     let frame_ms = clamp_step(p.step).as_secs_f32() * 1000.0;
-    // The colour without the interface is only wanted where the interface is no
-    // plane of the present (`crate::hudless`) and the active generator consumes it
-    // (MVFG renders from `kept` directly).
-    let hudless = if over.is_empty() && generator != Generator::Mvfg { hudless } else { None };
+    // The colour without the interface is wanted where the interface is no
+    // plane of the present (`crate::hudless`), including MVFG when
+    // `LARP_MVFG_HUDLESS` is on (default on).
+    let mvfg_hudless = crate::hudless::mvfg_hudless_enabled();
+    let hudless = if over.is_empty() && (generator != Generator::Mvfg || mvfg_hudless) { hudless } else { None };
     // Our bare list is not a title submission, so the title's value waits
     // alone do not put its compute copies before this read.
     if !single_input_copy() {
@@ -3450,8 +3478,11 @@ pub(crate) fn present(
     }
     let ran = p.run(host, CARD_KEPT, |list, zones| {
         if feature.is_none() {
-            made = Some(make_feature(list, wanted).map(Arc::new));
-            feature = made.clone().flatten();
+            let outcome = make_feature(list, wanted);
+            if let MakeFeature::Ready(ref f) = outcome {
+                feature = Some(Arc::clone(f));
+            }
+            made = Some(outcome);
         }
         // SAFETY: an open list of ours; the title's textures, read where
         // the layouts they have hold a copy's read or bracketed to where
@@ -3497,6 +3528,13 @@ pub(crate) fn present(
                 zones.mark(list, feature.made_for.generator.card_name());
                 match &feature.of {
                     Of::Ngx(ngx) => {
+                        // In 2-plane mode (`!over.is_empty()`), `pictures.kept` is already 100%
+                        // HUD-less (HUD is blended on `over[0]` after generation). Passing it as
+                        // `DLSSG.HUDLess` prevents DLSS-G / ANR (via OptiScaler) from warping
+                        // stationary foreground cars or UI edges across 2x-6x.
+                        let ngx_self_hudless = !over.is_empty()
+                            && !std::env::var("LARP_NGX_FG_HUDLESS_SELF")
+                                .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
                         let evaluation = Evaluation {
                             feature: ngx,
                             pictures: &pictures,
@@ -3506,7 +3544,10 @@ pub(crate) fn present(
                             earlier_to_clip: single(&earlier.clip_to_clip_of(&view)),
                             reset,
                             count: each,
-                            hudless: hudless.as_ref().map(|h| &h.texture),
+                            hudless: hudless
+                                .as_ref()
+                                .map(|h| &h.texture)
+                                .or_else(|| ngx_self_hudless.then_some(&pictures.kept)),
                         };
                         for index in 1..=each {
                             let result = evaluate(list, &evaluation, index);
@@ -3573,10 +3614,16 @@ pub(crate) fn present(
                         }
                     }
                     Of::Mvfg(context) => {
+                        let bare = hudless.as_ref().map(|h| &h.texture).filter(|h| {
+                            mvfg_hudless && crate::mvfg::interface_ready() && {
+                                let (a, b) = (h.GetDesc(), pictures.kept.GetDesc());
+                                (a.Width, a.Height, a.Format) == (b.Width, b.Height, b.Format)
+                            }
+                        });
                         let frame = crate::mvfg::Frame {
                             depth: &inputs.copies.depth,
                             vectors: &inputs.copies.vectors,
-                            picture: &pictures.kept,
+                            picture: bare.unwrap_or(&pictures.kept),
                             outputs: &pictures.generated,
                             size,
                             format,
@@ -3587,7 +3634,17 @@ pub(crate) fn present(
                             reset,
                         };
                         match context.generate(list, &frame) {
-                            Ok(retired) => mvfg_retired = retired,
+                            Ok(retired) => {
+                                mvfg_retired = retired;
+                                if let Some(bare) = bare
+                                    && let Err(why) = crate::mvfg::interface(list, &pictures.kept, bare, &pictures.generated, size, format)
+                                {
+                                    static SAID: AtomicBool = AtomicBool::new(false);
+                                    if !SAID.swap(true, Relaxed) {
+                                        tracing::warn!("MVFG frame generation: the interface not put back ({why})");
+                                    }
+                                }
+                            }
                             Err(e) => failure = Some(e),
                         }
                     }
@@ -3619,13 +3676,17 @@ pub(crate) fn present(
     if !mvfg_retired.is_empty() {
         p.retire_for(ran, Box::new(mvfg_retired));
     }
+    let mut pending_compile = false;
     match made {
-        Some(Some(new)) => {
+        Some(MakeFeature::Ready(new)) => {
             if let Some(old) = p.feature.replace(new) {
                 p.retire(Box::new(old));
             }
         }
-        Some(None) => p.refused = Some(wanted),
+        Some(MakeFeature::Pending) => {
+            pending_compile = true;
+        }
+        Some(MakeFeature::Refused) => p.refused = Some(wanted),
         None => {}
     }
     if ran != RunOutcome::Signaled {
@@ -3637,7 +3698,7 @@ pub(crate) fn present(
         );
         return aside(p, failed);
     }
-    if feature.is_none() || failure.is_some() {
+    if (feature.is_none() && !pending_compile) || failure.is_some() {
         failed.fetch_add(1, Relaxed);
         if let Some(why) = failure {
             static SAID: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];

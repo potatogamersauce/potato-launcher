@@ -1,0 +1,3362 @@
+{
+"color_filter": {
+"classic": [
+"Off",
+"Vice",
+"Noir",
+"Sunset",
+"Bleach",
+"Clean",
+"Neon",
+"Gold",
+"OLED"
+],
+"native": [
+"Off",
+"Vice",
+"Noir",
+"Sunset",
+"Bleach",
+"Clean",
+"Neon",
+"Gold",
+"OLED"
+]
+},
+"color_filter_strength": {
+"classic": [
+"25%",
+"50%",
+"75%",
+"100%"
+],
+"native": [
+"25%",
+"50%",
+"75%",
+"100%"
+]
+},
+"filter_vibrance": {
+"classic": [
+"-20%",
+"-10%",
+"0%",
+"+10%",
+"+20%",
+"+30%",
+"+40%"
+],
+"native": [
+"-20%",
+"-10%",
+"0%",
+"+10%",
+"+20%",
+"+30%",
+"+40%"
+]
+},
+"filter_contrast": {
+"classic": [
+"-15%",
+"-10%",
+"-5%",
+"0%",
+"+5%",
+"+10%",
+"+15%",
+"+20%",
+"+25%"
+],
+"native": [
+"-15%",
+"-10%",
+"-5%",
+"0%",
+"+5%",
+"+10%",
+"+15%",
+"+20%",
+"+25%"
+]
+},
+"filter_sharpen": {
+"classic": [
+"off",
+"0.1",
+"0.2",
+"0.3",
+"0.4",
+"0.5"
+],
+"native": [
+"off",
+"0.1",
+"0.2",
+"0.3",
+"0.4",
+"0.5"
+]
+},
+"language": {
+"classic": [
+"en",
+"de",
+"fr",
+"pl",
+"tr",
+"zh-CN",
+"zh-TW",
+"es",
+"pt-BR",
+"ru",
+"it"
+],
+"native": [
+"en",
+"de",
+"fr",
+"pl",
+"tr",
+"zh-CN",
+"zh-TW",
+"es",
+"pt-BR",
+"ru",
+"it",
+"cs",
+"vi"
+]
+},
+"resolution": {
+"classic": [
+"5120x2880",
+"5120x2160",
+"5120x1440",
+"3840x2400",
+"3840x2160",
+"3840x1600",
+"3440x1440",
+"3200x1800",
+"2880x1800",
+"2560x1600",
+"2560x1440",
+"2560x1080",
+"2048x1152",
+"1920x1200",
+"1920x1080",
+"1680x1050",
+"1664x936",
+"1600x900",
+"1440x900",
+"1366x768",
+"1280x800",
+"1280x720"
+],
+"native": [
+"5120x2160",
+"5120x1440",
+"3840x2400",
+"3840x2160",
+"3840x1600",
+"3840x1200",
+"3840x1080",
+"3440x1440",
+"2880x1920",
+"2880x1800",
+"2560x1600",
+"2560x1440",
+"2560x1080",
+"2160x1440",
+"1920x1200",
+"1920x1080",
+"1920x800",
+"1680x1050",
+"1664x936",
+"1600x1200",
+"1600x900",
+"1440x1080",
+"1440x900",
+"1280x960",
+"1280x800",
+"1280x720"
+]
+},
+"frame_rate": {
+"classic": [
+"30",
+"40",
+"45",
+"50",
+"60",
+"72",
+"75",
+"90",
+"100",
+"120",
+"144",
+"165",
+"180",
+"240",
+"360",
+"uncapped"
+],
+"native": [
+"20",
+"25",
+"30",
+"40",
+"45",
+"50",
+"60",
+"72",
+"75",
+"80",
+"90",
+"100",
+"120",
+"144",
+"165",
+"180",
+"240",
+"360",
+"uncapped"
+]
+},
+"upscaler": {
+"classic": [
+"off",
+"dlss",
+"fsr",
+"dittosr",
+"xess"
+],
+"native": [
+"off",
+"dlss",
+"fsr",
+"xess"
+]
+},
+"upscaler_mode": {
+"classic": [
+"native",
+"ultra quality",
+"quality",
+"balanced",
+"performance",
+"ultra performance"
+],
+"native": [
+"native",
+"ultra quality",
+"quality",
+"balanced",
+"performance",
+"ultra performance"
+]
+},
+"upscaler_sharpening": {
+"classic": [
+"off",
+"0.1",
+"0.2",
+"0.3",
+"0.4",
+"0.5",
+"0.6",
+"0.7",
+"0.8",
+"0.9",
+"1"
+],
+"native": [
+"off",
+"0.1",
+"0.2",
+"0.3",
+"0.4",
+"0.5",
+"0.6",
+"0.7",
+"0.8",
+"0.9",
+"1"
+]
+},
+"software_rt": {
+"classic": [
+"auto",
+"on",
+"off"
+],
+"native": [
+"auto",
+"on",
+"off"
+]
+},
+"ray_reconstruction": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"rr_preset": {
+"classic": [
+"D",
+"E",
+"F"
+],
+"native": [
+"auto",
+"d",
+"e",
+"f"
+]
+},
+"hud_placement": {
+"classic": [
+"centered",
+"screen edges"
+],
+"native": [
+"centered",
+"screen edges"
+]
+},
+"hud_scale": {
+"classic": [
+"50%",
+"75%",
+"100%",
+"125%",
+"150%"
+],
+"native": [
+"50%",
+"75%",
+"100%",
+"125%",
+"150%"
+]
+},
+"exposure": {
+"classic": [
+"-2.0",
+"-1.5",
+"-1.0",
+"-0.75",
+"-0.5",
+"-0.25",
+"0.0",
+"+0.25",
+"+0.5",
+"+0.75",
+"+1.0",
+"+1.5",
+"+2.0"
+],
+"native": [
+"-2.0",
+"-1.5",
+"-1.0",
+"-0.75",
+"-0.5",
+"-0.25",
+"0.0",
+"+0.25",
+"+0.5",
+"+0.75",
+"+1.0",
+"+1.5",
+"+2.0"
+]
+},
+"frame_generation": {
+"classic": [
+"off",
+"2x",
+"3x",
+"4x",
+"5x",
+"6x"
+],
+"native": [
+"off",
+"2x",
+"3x",
+"4x"
+]
+},
+"frame_generator": {
+"classic": [
+"dlss",
+"fsr",
+"mvfg",
+"ditto",
+"xess"
+],
+"native": [
+"dlss",
+"fsr",
+"xess"
+]
+},
+"fg_even": {
+"classic": [
+"1",
+"0"
+]
+},
+"fg_even_ticks": {
+"classic": [
+"0",
+"70",
+"85",
+"95"
+]
+},
+"xess_fg_interface": {
+"classic": [
+"hudless",
+"auto",
+"none"
+]
+},
+"reflex_with_xess": {
+"classic": [
+"0",
+"1"
+],
+"native": [
+"0",
+"1"
+]
+},
+"reflex": {
+"classic": [
+"off",
+"on",
+"boost"
+],
+"native": [
+"off",
+"on",
+"boost"
+]
+},
+"texture_detail": {
+"classic": [
+"full",
+"1 level down",
+"2 levels down"
+],
+"native": [
+"full",
+"1 level down",
+"2 levels down"
+]
+},
+"nvapi_cvv": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"first_person": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"fov_on_foot": {
+"classic": [
+"70",
+"75",
+"80",
+"85",
+"90",
+"95",
+"100",
+"105",
+"110",
+"115",
+"120"
+],
+"native": [
+"70",
+"75",
+"80",
+"85",
+"90",
+"95",
+"100",
+"105",
+"110",
+"115",
+"120"
+]
+},
+"fov_in_vehicle": {
+"classic": [
+"70",
+"75",
+"80",
+"85",
+"90",
+"95",
+"100",
+"105",
+"110",
+"115",
+"120"
+],
+"native": [
+"70",
+"75",
+"80",
+"85",
+"90",
+"95",
+"100",
+"105",
+"110",
+"115",
+"120"
+]
+},
+"scaling_mode": {
+"classic": [
+"1/1",
+"1/2",
+"2/3",
+"3/4",
+"4/5",
+"5/6",
+"7/8",
+"9/10",
+"11/12",
+"14/15",
+"29/30"
+],
+"native": [
+"1/1",
+"1/2",
+"2/3",
+"3/4",
+"4/5",
+"5/6",
+"7/8",
+"9/10",
+"11/12",
+"14/15",
+"29/30"
+]
+},
+"taa": {
+"classic": [
+"0",
+"1",
+"2"
+],
+"native": [
+"0",
+"1",
+"2"
+]
+},
+"motion_blur": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"motion_blur_limit": {
+"classic": [
+"4",
+"8",
+"12",
+"16",
+"24",
+"32"
+],
+"native": [
+"4",
+"8",
+"12",
+"16",
+"24",
+"32"
+]
+},
+"depth_of_field": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"cutscenes",
+"on"
+]
+},
+"distance_blur": {
+"classic": [
+"off",
+"light",
+"medium",
+"strong"
+]
+},
+"distance_haze": {
+"classic": [
+"off",
+"light",
+"medium",
+"strong"
+]
+},
+"vignette": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"film_grain": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"chromatic_aberration": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"light_glow": {
+"classic": [
+"0%",
+"15%",
+"25%",
+"35%",
+"50%",
+"75%",
+"100%"
+],
+"native": [
+"0%",
+"15%",
+"25%",
+"35%",
+"50%",
+"75%",
+"100%"
+]
+},
+"lens_flares": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"crowd_density": {
+"classic": [
+"0%",
+"10%",
+"25%",
+"40%",
+"50%",
+"65%",
+"75%",
+"85%",
+"100%",
+"125%",
+"150%"
+],
+"native": [
+"0%",
+"10%",
+"25%",
+"40%",
+"50%",
+"65%",
+"75%",
+"85%",
+"100%",
+"125%",
+"150%"
+]
+},
+"traffic_density": {
+"classic": [
+"0%",
+"10%",
+"25%",
+"40%",
+"50%",
+"65%",
+"75%",
+"85%",
+"100%",
+"125%",
+"150%"
+],
+"native": [
+"0%",
+"10%",
+"25%",
+"40%",
+"50%",
+"65%",
+"75%",
+"85%",
+"100%",
+"125%",
+"150%"
+]
+},
+"motion_blur_scale": {
+"classic": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2"
+],
+"native": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2"
+]
+},
+"gamma": {
+"classic": [
+"0",
+"1",
+"2",
+"3",
+"4",
+"5",
+"6",
+"7",
+"8",
+"9",
+"10",
+"11",
+"12",
+"13",
+"14",
+"15",
+"16",
+"17",
+"18",
+"19",
+"20",
+"21",
+"22",
+"23",
+"24",
+"25",
+"26",
+"27",
+"28",
+"29",
+"30"
+],
+"native": [
+"0",
+"1",
+"2",
+"3",
+"4",
+"5",
+"6",
+"7",
+"8",
+"9",
+"10",
+"11",
+"12",
+"13",
+"14",
+"15",
+"16",
+"17",
+"18",
+"19",
+"20",
+"21",
+"22",
+"23",
+"24",
+"25",
+"26",
+"27",
+"28",
+"29",
+"30"
+]
+},
+"sync_interval": {
+"classic": [
+"1",
+"2",
+"3",
+"4"
+],
+"native": [
+"1",
+"2",
+"3",
+"4"
+]
+},
+"desired_fps": {
+"classic": [
+"30",
+"40",
+"60"
+],
+"native": [
+"30",
+"40",
+"60"
+]
+},
+"directional_shadow_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"global_illumination_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"graphics_quality_preset": {
+"classic": [
+"0",
+"1",
+"2",
+"3"
+],
+"native": [
+"0",
+"1",
+"2",
+"3"
+]
+},
+"lighting_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"local_shadow_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"mirror_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"particle_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"reflection_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"subsurface_scatter_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"tessellation": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"texture_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"volumetrics_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"water_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"async_compute_enabled": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"alpha_transmission": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"bvh_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"damage_models_enabled": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"decal_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"decoration_texture_shift": {
+"classic": [
+"0",
+"1",
+"2",
+"3"
+],
+"native": [
+"0",
+"1",
+"2",
+"3"
+]
+},
+"deepsurface_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"directional_screen_space_shadow_quality": {
+"classic": [
+"0",
+"1",
+"2",
+"3"
+],
+"native": [
+"0",
+"1",
+"2",
+"3"
+]
+},
+"fur_display_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"grass_lod": {
+"classic": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+],
+"native": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+]
+},
+"hair_gpu_memory_budget": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"hair_simulation_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"object_detail_distance": {
+"classic": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+],
+"native": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+]
+},
+"texture_distance_all": {
+"classic": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+],
+"native": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+]
+},
+"texture_distance_high_mat": {
+"classic": [
+"0.0625",
+"0.125",
+"0.1875",
+"0.25",
+"0.375",
+"0.5",
+"1"
+],
+"native": [
+"0.0625",
+"0.125",
+"0.1875",
+"0.25",
+"0.375",
+"0.5",
+"1"
+]
+},
+"texture_distance_medium_mat": {
+"classic": [
+"0.125",
+"0.25",
+"0.375",
+"0.5",
+"0.75",
+"1",
+"2"
+],
+"native": [
+"0.125",
+"0.25",
+"0.375",
+"0.5",
+"0.75",
+"1",
+"2"
+]
+},
+"texture_distance_low_mat": {
+"classic": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+],
+"native": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+]
+},
+"texture_distance_buildings": {
+"classic": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+],
+"native": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+]
+},
+"texture_distance_objects": {
+"classic": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+],
+"native": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+]
+},
+"texture_distance_hd_models": {
+"classic": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+],
+"native": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+]
+},
+"texture_distance_lone_hd": {
+"classic": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+],
+"native": [
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.5",
+"2",
+"4"
+]
+},
+"texture_distance_distant": {
+"classic": [
+"0.5",
+"1",
+"1.5",
+"2",
+"3",
+"4",
+"8"
+],
+"native": [
+"0.5",
+"1",
+"1.5",
+"2",
+"3",
+"4",
+"8"
+]
+},
+"texture_distance_far_1": {
+"classic": [
+"1",
+"2",
+"3",
+"4",
+"6",
+"8",
+"16"
+],
+"native": [
+"1",
+"2",
+"3",
+"4",
+"6",
+"8",
+"16"
+]
+},
+"texture_distance_far_2": {
+"classic": [
+"2",
+"4",
+"6",
+"8",
+"12",
+"16",
+"32"
+],
+"native": [
+"2",
+"4",
+"6",
+"8",
+"12",
+"16",
+"32"
+]
+},
+"texture_distance_far_3": {
+"classic": [
+"4",
+"8",
+"12",
+"16",
+"24",
+"32",
+"64"
+],
+"native": [
+"4",
+"8",
+"12",
+"16",
+"24",
+"32",
+"64"
+]
+},
+"texture_distance_far_4": {
+"classic": [
+"8",
+"16",
+"24",
+"32",
+"48",
+"64",
+"128"
+],
+"native": [
+"8",
+"16",
+"24",
+"32",
+"48",
+"64",
+"128"
+]
+},
+"small_cull_threshold": {
+"classic": [
+"0",
+"0.5",
+"1",
+"2",
+"4"
+],
+"native": [
+"0",
+"0.5",
+"1",
+"2",
+"4"
+]
+},
+"texture_upgrades_a_frame": {
+"classic": [
+"1",
+"2",
+"5",
+"10",
+"20",
+"40",
+"80",
+"160"
+],
+"native": [
+"1",
+"2",
+"5",
+"10",
+"20",
+"40",
+"80",
+"160"
+]
+},
+"texture_streaming_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"lens_flares_screen_res_div_exponent": {
+"classic": [
+"0",
+"1",
+"2",
+"3",
+"4"
+],
+"native": [
+"0",
+"1",
+"2",
+"3",
+"4"
+]
+},
+"people_texture_limit": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"people_props_texture_limit": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"pom_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"rt_directional_shadows": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"rt_local_shadows": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"rt_lod_light_shadows": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"rt_dynamic_shadows": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"shadow_alpha_shadow_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"shadow_alpha_tinted_shadows": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"shadow_grass_shadows": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"shadow_long_shadows": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"shadow_particle_shadows": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"shadow_soft_shadows": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"sharpen_intensity": {
+"classic": [
+"0",
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.25",
+"1.5",
+"2"
+],
+"native": [
+"0",
+"0.25",
+"0.5",
+"0.75",
+"1",
+"1.25",
+"1.5",
+"2"
+]
+},
+"ssro_sample_count": {
+"classic": [
+"2",
+"4",
+"8"
+],
+"native": [
+"1",
+"2",
+"4",
+"8"
+]
+},
+"transfer_queues_enabled": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"tree_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"tree_tessellation_enabled": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"imposter_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"vehicle_lod_bias": {
+"classic": [
+"-1",
+"-0.5",
+"0",
+"0.5",
+"1"
+],
+"native": [
+"-1",
+"-0.5",
+"0",
+"0.5",
+"1"
+]
+},
+"vehicle_texture_limit": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"vehicle_hd_count": {
+"classic": [
+"0",
+"1",
+"2",
+"3",
+"4",
+"6",
+"8"
+],
+"native": [
+"0",
+"1",
+"2",
+"3",
+"4",
+"6",
+"8"
+]
+},
+"volumetrics_lighting_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"volumetrics_raymarch_resolution_unclamped": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"water_lighting_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"water_reflection_res_x": {
+"classic": [
+"256",
+"512",
+"1024",
+"2048"
+],
+"native": [
+"256",
+"512",
+"1024",
+"2048"
+]
+},
+"water_reflection_res_y": {
+"classic": [
+"128",
+"256",
+"512",
+"1024"
+],
+"native": [
+"128",
+"256",
+"512",
+"1024"
+]
+},
+"water_reflection_ssr": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"water_simulation_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"water_surface_wave_sim_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"water_tessellation_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"weapon_texture_limit": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"world_height_shadow_quality": {
+"classic": [
+"0",
+"1",
+"2",
+"3"
+],
+"native": [
+"0",
+"1",
+"2",
+"3"
+]
+},
+"map_msaa": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"vrs_enabled": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"timecycle_quality": {
+"classic": [
+"low",
+"medium",
+"high",
+"ultra"
+],
+"native": [
+"low",
+"medium",
+"high",
+"ultra"
+]
+},
+"texture_level_bias": {
+"classic": [
+"-2",
+"-1",
+"-0.5",
+"0",
+"0.5",
+"1"
+],
+"native": [
+"-2",
+"-1",
+"-0.5",
+"0",
+"0.5",
+"1"
+]
+},
+"larp_force_af": {
+"classic": [
+"2",
+"4",
+"8",
+"16"
+]
+},
+"larp_anr": {
+"classic": [
+"1",
+"0"
+]
+},
+"larp_optiscaler": {
+"classic": [
+"1",
+"0"
+]
+},
+"larp_dlss_preset": {
+"classic": [
+"E",
+"F",
+"J",
+"K",
+"L",
+"M"
+],
+"native": [
+"J",
+"K",
+"L",
+"M"
+]
+},
+"larp_tier_a_tune": {
+"classic": [
+"1",
+"0"
+]
+},
+"larp_extreme_tune": {
+"classic": [
+"1",
+"0"
+]
+},
+"larp_ui_half": {
+"classic": [
+"1",
+"0"
+]
+},
+"larp_dstorage_cache_gb": {
+"classic": [
+"4",
+"8",
+"12",
+"16",
+"24"
+],
+"native": [
+"4",
+"8",
+"12",
+"16",
+"24"
+]
+},
+"larp_dualsense": {
+"classic": [
+"auto",
+"1",
+"0"
+],
+"native": [
+"auto",
+"1",
+"0"
+]
+},
+"larp_lmb_melee": {
+"classic": [
+"1",
+"0"
+],
+"native": [
+"1",
+"0"
+]
+},
+"larp_no_tearing": {
+"classic": [
+"1",
+"0"
+],
+"native": [
+"1",
+"0"
+]
+},
+"rain_fix": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"display_mode": {
+"classic": [
+"borderless",
+"windowed"
+],
+"native": [
+"windowed",
+"borderless"
+]
+},
+"stretch": {
+"classic": [
+"1",
+"0"
+],
+"native": [
+"0",
+"1"
+]
+},
+"controls": {
+"classic": [
+"auto",
+"mnk",
+"pad"
+],
+"native": [
+"auto",
+"mnk",
+"pad",
+"dualsense"
+]
+},
+"prompts": {
+"classic": [
+"auto",
+"playstation",
+"xbox",
+"keys"
+],
+"native": [
+"auto",
+"xbox",
+"playstation",
+"keys"
+]
+},
+"larp_aim_assist": {
+"classic": [
+"auto",
+"on",
+"off"
+],
+"native": [
+"auto",
+"on",
+"off"
+]
+},
+"ds_triggers": {
+"classic": [
+"auto",
+"1",
+"0"
+],
+"native": [
+"auto",
+"1",
+"0"
+]
+},
+"ds_trigger_strength": {
+"classic": [
+"strong",
+"medium",
+"weak",
+"off"
+],
+"native": [
+"strong",
+"medium",
+"weak",
+"off"
+]
+},
+"ds_haptics": {
+"classic": [
+"auto",
+"1",
+"0"
+],
+"native": [
+"auto",
+"1",
+"0"
+]
+},
+"ds_speaker": {
+"classic": [
+"0",
+"25",
+"50",
+"100"
+],
+"native": [
+"0",
+"25",
+"50",
+"100"
+]
+},
+"haptics_gain": {
+"classic": [
+"0",
+"4",
+"6",
+"8",
+"10",
+"12",
+"14"
+],
+"native": [
+"8",
+"0",
+"4",
+"6",
+"10",
+"12",
+"14"
+]
+},
+"ds_lightbar": {
+"classic": [
+"dynamic",
+"off",
+"blue",
+"red",
+"amber",
+"magenta",
+"white"
+],
+"native": [
+"dynamic",
+"off",
+"blue",
+"red",
+"amber",
+"magenta",
+"white"
+]
+},
+"mfg_unlocker": {
+"classic": [
+"1",
+"0"
+],
+"native": [
+"0",
+"1"
+]
+},
+"fg_backend": {
+"classic": [
+"ngx",
+"streamline"
+],
+"native": [
+"auto",
+"potato",
+"streamline"
+]
+},
+"perf_overlay": {
+"classic": [
+"0",
+"mini",
+"1"
+],
+"native": [
+"0",
+"mini",
+"1"
+]
+},
+"panel_scale": {
+"classic": [
+"50",
+"60",
+"70",
+"80",
+"90",
+"100",
+"110",
+"120",
+"130",
+"140",
+"150"
+],
+"native": [
+"50",
+"60",
+"70",
+"75",
+"80",
+"90",
+"100",
+"110",
+"120",
+"125",
+"130",
+"140",
+"150",
+"200"
+]
+},
+"panel_corner": {
+"classic": [
+"top-left",
+"top-right",
+"bottom-left",
+"bottom-right"
+],
+"native": [
+"top-left",
+"top-right",
+"bottom-left",
+"bottom-right"
+]
+},
+"panel_opacity": {
+"classic": [
+"0",
+"25",
+"50",
+"75",
+"85",
+"100"
+],
+"native": [
+"80",
+"0",
+"25",
+"30",
+"50",
+"65",
+"75",
+"85",
+"90",
+"100"
+]
+},
+"panel_color": {
+"classic": [
+"potato",
+"black",
+"plum",
+"graphite",
+"navy",
+"petrol",
+"forest",
+"wine",
+"violet",
+"brown",
+"midnight"
+],
+"native": [
+"potato",
+"black",
+"plum",
+"graphite",
+"navy",
+"petrol",
+"forest",
+"wine",
+"violet",
+"brown",
+"midnight"
+]
+},
+"panel_small_detail": {
+"classic": [
+"1",
+"0"
+],
+"native": [
+"1",
+"0"
+]
+},
+"perf_alerts": {
+"native": [
+"auto",
+"always",
+"off"
+]
+},
+"advisor": {
+"classic": [
+"1",
+"0"
+],
+"native": [
+"1",
+"0"
+]
+},
+"despeckle": {
+"classic": [
+"0",
+"25",
+"50",
+"75",
+"100"
+]
+},
+"sharpen_moving": {
+"classic": [
+"0",
+"50",
+"75",
+"100"
+]
+},
+"mvfg_async": {
+"classic": [
+"1",
+"0"
+]
+},
+"high_res_timer": {
+"classic": [
+"1",
+"0"
+]
+},
+"menu_fps_cap": {
+"classic": [
+"0",
+"30",
+"45",
+"60",
+"120"
+]
+},
+"core_policy": {
+"classic": [
+"1",
+"0"
+]
+},
+"compact_backoff": {
+"classic": [
+"1",
+"0"
+]
+},
+"kept_mips_mb": {
+"classic": [
+"auto",
+"0",
+"64",
+"96",
+"128",
+"256"
+],
+"native": [
+"auto",
+"0",
+"64",
+"96",
+"128",
+"256"
+]
+},
+"twins_rest": {
+"classic": [
+"1",
+"0"
+]
+},
+"room_light": {
+"classic": [
+"auto",
+"0",
+"1"
+]
+},
+"fog_replace": {
+"classic": [
+"1",
+"0"
+]
+},
+"pso_lru": {
+"classic": [
+"0",
+"1"
+]
+},
+"memory_settle": {
+"classic": [
+"auto",
+"off"
+]
+},
+"audio_lock": {
+"classic": [
+"0",
+"1"
+],
+"native": [
+"0",
+"1"
+]
+},
+"audio_buffer_ms": {
+"classic": [
+"auto",
+"10",
+"20",
+"40",
+"60"
+],
+"native": [
+"auto",
+"10",
+"20",
+"40",
+"60"
+]
+},
+"cutscene_full": {
+"classic": [
+"1",
+"0"
+]
+},
+"dstorage_lift": {
+"classic": [
+"1",
+"0"
+]
+},
+"vram_reserve": {
+"classic": [
+"auto",
+"1",
+"0"
+]
+},
+"pre_rt_build_narrow": {
+"classic": [
+"1",
+"0"
+]
+},
+"twin_narrow_sync": {
+"classic": [
+"1",
+"0"
+]
+},
+"memory_governor": {
+"classic": [
+"1",
+"0"
+],
+"native": [
+"1",
+"0"
+]
+},
+"achievements": {
+"classic": [
+"1",
+"0"
+],
+"native": [
+"1",
+"0"
+]
+},
+"defer_depth_twins": {
+"classic": [
+"1",
+"0"
+]
+},
+"sun_tile_pack": {
+"classic": [
+"1",
+"0"
+]
+},
+"sun_tile_lean": {
+"classic": [
+"1",
+"0"
+]
+},
+"pso_first_bind_lock": {
+"classic": [
+"1",
+"0"
+]
+},
+"pso_create_in_turn": {
+"classic": [
+"0",
+"1",
+"2"
+]
+},
+"card_awake": {
+"classic": [
+"1",
+"0",
+"2"
+],
+"native": [
+"1",
+"0",
+"2"
+]
+},
+"xefg_frame_time": {
+"classic": [
+"1",
+"0"
+]
+},
+"fg_turn_reset": {
+"classic": [
+"25",
+"15",
+"40",
+"0"
+],
+"native": [
+"25",
+"15",
+"40",
+"0"
+]
+},
+"mvfg_hudless": {
+"classic": [
+"1",
+"0"
+]
+},
+"ngx_fg_hudless_self": {
+"classic": [
+"1",
+"0"
+]
+},
+"ray_tracing": {
+"native": [
+"hardware",
+"software",
+"off"
+]
+},
+"path_tracing": {
+"native": [
+"off",
+"lite",
+"full"
+]
+},
+"standalone_rtao": {
+"native": [
+"off",
+"on"
+]
+},
+"full_reflections": {
+"native": [
+"off",
+"on"
+]
+},
+"distant_rt_shadows": {
+"native": [
+"off",
+"on"
+]
+},
+"fsr4_int8": {
+"native": [
+"off",
+"on"
+]
+},
+"frame_warp": {
+"native": [
+"off",
+"on"
+]
+},
+"frame_warp_reach": {
+"native": [
+"1.0",
+"1.5",
+"1.9",
+"2.5",
+"3.0",
+"4.0"
+]
+},
+"first_person_fov": {
+"classic": [
+"70",
+"71",
+"72",
+"73",
+"74",
+"75",
+"76",
+"77",
+"78",
+"79",
+"80",
+"81",
+"82",
+"83",
+"84",
+"85",
+"86",
+"87",
+"88",
+"89",
+"90",
+"91",
+"92",
+"93",
+"94",
+"95",
+"96",
+"97",
+"98",
+"99",
+"100",
+"101",
+"102",
+"103",
+"104",
+"105",
+"106",
+"107",
+"108",
+"109",
+"110",
+"111",
+"112",
+"113",
+"114",
+"115",
+"116",
+"117",
+"118",
+"119",
+"120"
+],
+"native": [
+"70",
+"71",
+"72",
+"73",
+"74",
+"75",
+"76",
+"77",
+"78",
+"79",
+"80",
+"81",
+"82",
+"83",
+"84",
+"85",
+"86",
+"87",
+"88",
+"89",
+"90",
+"91",
+"92",
+"93",
+"94",
+"95",
+"96",
+"97",
+"98",
+"99",
+"100",
+"101",
+"102",
+"103",
+"104",
+"105",
+"106",
+"107",
+"108",
+"109",
+"110",
+"111",
+"112",
+"113",
+"114",
+"115",
+"116",
+"117",
+"118",
+"119",
+"120"
+]
+},
+"third_person_fov": {
+"classic": [
+"70",
+"71",
+"72",
+"73",
+"74",
+"75",
+"76",
+"77",
+"78",
+"79",
+"80",
+"81",
+"82",
+"83",
+"84",
+"85",
+"86",
+"87",
+"88",
+"89",
+"90",
+"91",
+"92",
+"93",
+"94",
+"95",
+"96",
+"97",
+"98",
+"99",
+"100",
+"101",
+"102",
+"103",
+"104",
+"105",
+"106",
+"107",
+"108",
+"109",
+"110",
+"111",
+"112",
+"113",
+"114",
+"115",
+"116",
+"117",
+"118",
+"119",
+"120"
+],
+"native": [
+"70",
+"71",
+"72",
+"73",
+"74",
+"75",
+"76",
+"77",
+"78",
+"79",
+"80",
+"81",
+"82",
+"83",
+"84",
+"85",
+"86",
+"87",
+"88",
+"89",
+"90",
+"91",
+"92",
+"93",
+"94",
+"95",
+"96",
+"97",
+"98",
+"99",
+"100",
+"101",
+"102",
+"103",
+"104",
+"105",
+"106",
+"107",
+"108",
+"109",
+"110",
+"111",
+"112",
+"113",
+"114",
+"115",
+"116",
+"117",
+"118",
+"119",
+"120"
+]
+},
+"mip_bias": {
+"native": [
+"off",
+"stable",
+"auto",
+"auto-soft",
+"-3",
+"-2.75",
+"-2.5",
+"-2.25",
+"-2",
+"-1.75",
+"-1.5",
+"-1.25",
+"-1",
+"-0.75",
+"-0.5",
+"-0.25",
+"0.25",
+"0.5",
+"0.75",
+"1"
+]
+},
+"sharper_textures": {
+"native": [
+"off",
+"on"
+]
+},
+"shadow_lift": {
+"classic": [
+"off",
+"10%",
+"20%",
+"30%",
+"40%",
+"50%",
+"60%",
+"70%",
+"80%",
+"90%",
+"100%"
+],
+"native": [
+"off",
+"10%",
+"20%",
+"30%",
+"40%",
+"50%",
+"60%",
+"70%",
+"80%",
+"90%",
+"100%"
+]
+},
+"upscaler_sharpener": {
+"native": [
+"rcas",
+"cas"
+]
+},
+"hdr": {
+"native": [
+"off",
+"on",
+"renodx"
+]
+},
+"hdr_peak_brightness": {
+"native": [
+"400",
+"500",
+"600",
+"700",
+"800",
+"900",
+"1000",
+"1100",
+"1200",
+"1300",
+"1400",
+"1500",
+"1600",
+"1700",
+"1800",
+"1900",
+"2000",
+"2500",
+"3000",
+"4000"
+]
+},
+"hdr_paper_white": {
+"native": [
+"80",
+"100",
+"120",
+"150",
+"180",
+"203",
+"250",
+"300",
+"400",
+"500"
+]
+},
+"hdr_ui_nits": {
+"native": [
+"?HDR_UI_NITS"
+]
+},
+"hdr_brightness": {
+"native": [
+"0",
+"5",
+"10",
+"15",
+"20",
+"25",
+"30",
+"35",
+"40",
+"45",
+"50",
+"55",
+"60",
+"65",
+"70",
+"75",
+"80",
+"85",
+"90",
+"95",
+"100"
+]
+},
+"hdr_black_level": {
+"native": [
+"0",
+"5",
+"10",
+"15",
+"20",
+"25",
+"30",
+"35",
+"40",
+"45",
+"50",
+"55",
+"60",
+"65",
+"70",
+"75",
+"80",
+"85",
+"90",
+"95",
+"100"
+]
+},
+"dark_edges": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"heat_haze": {
+"classic": [
+"off",
+"on"
+],
+"native": [
+"off",
+"on"
+]
+},
+"fog_cap": {
+"native": [
+"1",
+"0.5",
+"0.6",
+"0.75",
+"1.5",
+"2",
+"no cap"
+]
+},
+"color_temperature": {
+"classic": [
+"-20%",
+"-10%",
+"0%",
+"+10%",
+"+20%"
+],
+"native": [
+"-20%",
+"-10%",
+"0%",
+"+10%",
+"+20%"
+]
+},
+"yellow_filter": {
+"classic": [
+"0%",
+"5%",
+"10%",
+"15%",
+"20%",
+"25%",
+"30%",
+"35%",
+"40%",
+"45%",
+"50%",
+"55%",
+"60%",
+"65%",
+"70%",
+"75%",
+"80%",
+"85%",
+"90%",
+"95%",
+"100%"
+],
+"native": [
+"0%",
+"5%",
+"10%",
+"15%",
+"20%",
+"25%",
+"30%",
+"35%",
+"40%",
+"45%",
+"50%",
+"55%",
+"60%",
+"65%",
+"70%",
+"75%",
+"80%",
+"85%",
+"90%",
+"95%",
+"100%"
+]
+},
+"weather": {
+"classic": [
+"game",
+"rain",
+"varied"
+],
+"native": [
+"game",
+"rain",
+"varied"
+]
+},
+"neural_rendering": {
+"native": [
+"off",
+"on"
+]
+},
+"neural_rendering_scale": {
+"native": [
+"25%",
+"30%",
+"35%",
+"40%",
+"45%",
+"50%",
+"55%",
+"60%",
+"65%",
+"70%",
+"75%",
+"80%",
+"85%",
+"90%",
+"95%",
+"100%"
+]
+},
+"nr_passes": {
+"native": [
+"1",
+"2",
+"3",
+"4",
+"5",
+"6",
+"7",
+"8",
+"9",
+"10"
+]
+},
+"nr_color_tone": {
+"native": [
+"0%",
+"5%",
+"10%",
+"15%",
+"20%",
+"25%",
+"30%",
+"35%",
+"40%",
+"45%",
+"50%",
+"55%",
+"60%",
+"65%",
+"70%",
+"75%",
+"80%",
+"85%",
+"90%",
+"95%",
+"100%"
+]
+},
+"nr_preset": {
+"native": [
+"0",
+"1",
+"2",
+"3"
+]
+},
+"nr_intensity": {
+"native": [
+"0%",
+"5%",
+"10%",
+"15%",
+"20%",
+"25%",
+"30%",
+"35%",
+"40%",
+"45%",
+"50%",
+"55%",
+"60%",
+"65%",
+"70%",
+"75%",
+"80%",
+"85%",
+"90%",
+"95%",
+"100%"
+]
+}
+}

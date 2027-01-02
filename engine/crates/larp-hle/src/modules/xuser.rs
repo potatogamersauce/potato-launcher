@@ -219,14 +219,34 @@ extern "system" fn token_async(
     _: This,
     _: Handle,
     _options: u32,
-    _method: *const c_char,
+    method: *const c_char,
     url: *const c_char,
     _header_count: usize,
     _headers: *const c_void,
-    _body_size: usize,
-    _body: *const c_void,
+    body_size: usize,
+    body: *const c_void,
     block: *mut AsyncBlock,
 ) -> HRESULT {
+    // Only borrow XSAPI's payload for a matching, bounded POST. The offline
+    // token result and the title's request remain untouched.
+    if super::achievements::enabled()
+        && !body.is_null()
+        && (1..=super::achievements::MAX_PAYLOAD_BYTES).contains(&body_size)
+        && !method.is_null()
+        && !url.is_null()
+    {
+        // SAFETY: the XUser contract supplies NUL-terminated method and URL strings.
+        let method = unsafe { std::ffi::CStr::from_ptr(method) };
+        if method.to_bytes().eq_ignore_ascii_case(b"POST")
+            // SAFETY: same caller-provided string contract as above.
+            && let Ok(url) = unsafe { std::ffi::CStr::from_ptr(url) }.to_str()
+            && super::achievements::is_achievements_update_url(url)
+        {
+            // SAFETY: XUser supplies body_size readable bytes for this call.
+            let bytes = unsafe { std::slice::from_raw_parts(body.cast::<u8>(), body_size) };
+            super::achievements::observe(bytes);
+        }
+    }
     tracing::debug!(
         url = text(url).unwrap_or_default(),
         "token and signature: offline"

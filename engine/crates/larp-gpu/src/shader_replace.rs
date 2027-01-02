@@ -1136,11 +1136,38 @@ fn supports_bytes_in_heap(hash: &str, stage: &str) -> bool {
     )
 }
 
+/// Allow the volumetric pass to use its translated program for a focused
+/// comparison without disabling replacements for unrelated programs.
+fn fog_replacement_enabled(hash: &str, stage: &str, setting: Option<&str>) -> bool {
+    !(hash == "0184869d6e47e5fa"
+        && stage == "compute"
+        && setting.is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off")))
+}
+
+#[cfg(test)]
+#[test]
+fn fog_override_only_skips_the_selected_compute_replacement() {
+    let hash = "0184869d6e47e5fa";
+    assert!(fog_replacement_enabled(hash, "compute", None));
+    assert!(fog_replacement_enabled(hash, "compute", Some("1")));
+    assert!(!fog_replacement_enabled(hash, "compute", Some("0")));
+    assert!(!fog_replacement_enabled(hash, "compute", Some(" OFF ")));
+    assert!(fog_replacement_enabled(hash, "pixel", Some("0")));
+    assert!(fog_replacement_enabled("191ecaed66eea3b1", "compute", Some("0")));
+}
+
 /// Puts the replacement for program `hash` of `stage`, if the folder has a
 /// usable one, in place of `host`'s code, with the structure views it
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
     let base = entry(hash, stage)?;
+    if hash == "0184869d6e47e5fa" && stage == "compute" {
+        let setting = std::env::var("LARP_FOG_REPLACE").ok();
+        if !fog_replacement_enabled(hash, stage, setting.as_deref()) {
+            tracing::info!(hash, stage, "volumetric shader replacement disabled by LARP_FOG_REPLACE=0; using translation");
+            return None;
+        }
+    }
     // A diagnostics build's counters variant, when it has one for the heap in use.
     let o3_variant = base.counted.as_deref().and_then(pick_heap_variant).or_else(|| pick_heap_variant(base));
     let od_variant = base.od.as_deref().and_then(pick_heap_variant);

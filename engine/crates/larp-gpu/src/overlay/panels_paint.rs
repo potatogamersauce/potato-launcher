@@ -124,6 +124,7 @@ pub(super) fn small(s: &Small, height: u32) -> Picture {
         cells.push((if s.frame_ms > 0.0 { format!("{:.0}", s.frame_ms) } else { "–".to_owned() }, "MS"));
     }
     cells.push((crate::host::build_name().to_owned(), "POTATO"));
+    cells.push((crate::host::engine_name().to_owned(), "ENGINE"));
     let big = number(if made { s.screen_fps } else { s.fps });
     // (Widths by a "0" for each figure: the panel does not shake as they change.)
     let still = |text: &str, size: f32, face| pen::width(size, face, &text.replace(|c: char| c.is_ascii_digit(), "0"));
@@ -201,7 +202,7 @@ pub(super) fn full(s: &Full, height: u32) -> Picture {
     c.logo(left * k, (y - 15.0) * k, 30.0 * k);
     c.text((left + 38.0) * k, y * k, 21.0 * k, Face::Head, ink::TEXT, 1.0, "POTATO");
     let version_at = left + 38.0 + pen::width(21.0 * k, Face::Head, "POTATO") / k + 6.0;
-    c.text(version_at * k, (y + 2.0) * k, 11.5 * k, Face::Body, ink::SOFT, 1.0, crate::host::build_name());
+    c.text(version_at * k, (y + 2.0) * k, 11.5 * k, Face::Body, ink::SOFT, 1.0, &format!("{}  {}", crate::host::build_name(), crate::host::engine_name()));
     let chip = if made { format!("{} {}x", s.small.made_by, s.small.each) } else { t("perf.no_generation").to_owned() };
     let chip_w = pen::width(12.5 * k, Face::Strong, &chip) / k + 20.0;
     c.block(((right - chip_w) * k, (y - 11.0) * k, right * k, (y + 11.0) * k), 11.0 * k, Fill::Flat(if made { ink::ACCENT } else { ink::CARD_HI }), 1.0);
@@ -429,6 +430,47 @@ pub(super) fn note(title: &str, hint: &str, height: u32) -> Picture {
     c.logo(at(20.0), at(15.0), 62.0 * k);
     c.text(at(102.0), at(35.0), 23.0 * k, Face::Head, ink::TEXT, 1.0, title);
     c.text(at(102.0), at(61.0), 15.0 * k, Face::Body, ink::SOFT, 1.0, hint);
+    c.done()
+}
+
+/// An unlocked trophy popup card with the embedded 3D cup icon (standard or gold) and points pill.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn trophy(heading: &str, name: &str, about: &str, worth: &str, unit: &str, rich: bool, icon: Option<&super::png::Square>, height: u32) -> Picture {
+    let k = (height as f32 / 1080.0).max(0.6);
+    let margin = 16.0;
+    let badge = if unit.is_empty() { worth.to_owned() } else { format!("{worth}{unit}") };
+    let chip_w = pen::width(13.5 * k, Face::Strong, &badge) / k + 22.0;
+    let text_w = pen::width(12.0 * k, Face::Strong, heading)
+        .max(pen::width(22.0 * k, Face::Head, name))
+        .max(pen::width(13.5 * k, Face::Body, about)) / k;
+    let (w, h) = ((text_w.clamp(220.0, 520.0) + 126.0 + chip_w + 18.0).min(780.0), 98.0);
+    let mut c = Canvas::new(((w + 2.0 * margin) * k).ceil() as u32, ((h + 2.0 * margin) * k).ceil() as u32);
+    let area = (margin * k, margin * k, (margin + w) * k, (margin + h) * k);
+    let rim = if rich { ink::ACCENT } else { pen::between(ink::EDGE, ink::ACCENT, 0.45) };
+    c.shadow(area, 20.0 * k, margin * k, 0.55);
+    c.block(area, 20.0 * k, Fill::Down(ink::CARD, ink::GROUND), 0.96);
+    c.frame(area, 20.0 * k, (1.5 * k).max(1.0), rim, 0.95);
+    let at = |x: f32| (margin + x) * k;
+    let cup_sz = if rich { 74.0 } else { 66.0 };
+    let (cup_x, cup_y) = (at(16.0 + (74.0 - cup_sz) * 0.5), at((h - cup_sz) * 0.5));
+    match icon {
+        Some(icon) => c.square(cup_x, cup_y, cup_sz * k, icon.side, &icon.pixels),
+        None => c.trophy_cup(cup_x, cup_y, cup_sz * k, rich),
+    }
+    let room = (w - 118.0 - chip_w - 16.0) * k;
+    let head = pen::fitted(12.0 * k, Face::Strong, &heading.to_uppercase(), room);
+    let title = pen::fitted(22.0 * k, Face::Head, name, room);
+    let sub = pen::fitted(13.5 * k, Face::Body, about, room);
+    c.text(at(104.0), at(25.0), 12.0 * k, Face::Strong, ink::ACCENT, 1.0, &head);
+    c.text(at(104.0), at(50.0), 22.0 * k, Face::Head, ink::TEXT, 1.0, &title);
+    if !about.is_empty() {
+        c.text(at(104.0), at(74.0), 13.5 * k, Face::Body, ink::SOFT, 1.0, &sub);
+    }
+    let cx1 = w - 18.0;
+    let cx0 = cx1 - chip_w;
+    c.block((at(cx0), at(h * 0.5 - 15.0), at(cx1), at(h * 0.5 + 15.0)), 15.0 * k, Fill::Flat(if rich { ink::ACCENT } else { ink::CARD_HI }), 1.0);
+    c.frame((at(cx0), at(h * 0.5 - 15.0), at(cx1), at(h * 0.5 + 15.0)), 15.0 * k, (1.0 * k).max(1.0), rim, 0.85);
+    c.text_center(at((cx0 + cx1) * 0.5), at(h * 0.5), 13.5 * k, Face::Strong, if rich { ink::DARK } else { ink::ACCENT }, 1.0, &badge);
     c.done()
 }
 

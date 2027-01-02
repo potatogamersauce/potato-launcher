@@ -264,6 +264,7 @@ pub fn run(
     crate::hooks::spatial_audio_init(&hash, image.base());
     crate::hooks::capacities(&hash, image.base());
     crate::hooks::range_allocator(&hash, image.base());
+    larp_hle::modules::achievements::install_for(&hash, image.base());
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
@@ -293,7 +294,20 @@ pub fn run(
     // Live screen effect toggles (vignette, film grain, lens flares, chromatic aberration).
     // SAFETY: mapped title image, before title code runs.
     unsafe { larp_hle::screenfx::install(&hash, image.base()) };
+    // The yellow filter, dark edges, heat haze and the weather's cycle, as Native PC has them (`LARP_TITLE_LOOK=0`: not).
+    // SAFETY: as above.
+    unsafe { larp_hle::titlelook::install(&hash, image.base()) };
     crate::hooks::turn_limit(&hash, image.base());
+    crate::hooks::sun_layers(&hash, image.base());
+    // The streets' globe lamps light the road from afar as well (`LARP_STREET_LAMPS=0`: not).
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { crate::street_lamps::install(&hash, image.base()) };
+    // The waves of shallow water at one speed at any frame rate (`LARP_WATER_STEP=game`: as the title has it).
+    // SAFETY: as above.
+    unsafe { crate::water_step::install(&hash, image.base()) };
+    // Saves wait as long for memory at 240 fps as at 30 (`LARP_BUFFER_DEADLINE=0`: not).
+    // SAFETY: as above.
+    unsafe { crate::buffer_deadline::install(&hash, image.base()) }.map_err(anyhow::Error::msg)?;
     crate::hooks::rain_height_range(&hash, image.base());
     // The mouse on the world map (build 1.0.2.1 only), before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.

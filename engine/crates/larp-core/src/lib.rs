@@ -17,6 +17,15 @@ pub mod switch;
 pub use config::Config;
 pub use policy::{PolicyError, ensure_outside_repo};
 
+/// The release name used by the overlay and logs. Release builds may supply
+/// a more specific name through `LARP_BUILD` at compile time.
+pub fn build_name() -> &'static str {
+    match option_env!("LARP_BUILD") {
+        Some(name) if !name.trim().is_empty() => name.trim(),
+        _ => include_str!("../../../POTATO-VERSION").trim(),
+    }
+}
+
 /// Native ultrawide output selected and verified by the runner before GPU startup.
 pub static NATIVE_OUTPUT: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
 

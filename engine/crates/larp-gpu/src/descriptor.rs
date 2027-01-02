@@ -1124,6 +1124,15 @@ impl View {
             _ => None,
         }
     }
+
+    /// The depth+UAV texture object the view is of, if its colour twin has
+    /// not been materialized yet (`crate::resource::twin_waits`).
+    fn waiting_twin(&self) -> Option<usize> {
+        match *self {
+            View::Unordered(r, _, _) if crate::resource::twin_waits(r as This) => Some(r),
+            _ => None,
+        }
+    }
 }
 
 /// Title slots (their handles) written with a view of a texture object
@@ -1139,6 +1148,11 @@ impl View {
 /// the statement if slots wait (`crate::texevents` `feed`). With no
 /// statement its slots stay null, which read the zeros its copy would hold.
 static WAITING: std::sync::Mutex<std::collections::BTreeMap<usize, Vec<u64>>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// UAV slots waiting for the deferred depth twin of a depth+UAV texture
+/// (`crate::resource::ensure_twin` / `twin_made`, adapted from AMER, GPL-3.0-or-later).
+static TWIN_WAITING: std::sync::Mutex<std::collections::BTreeMap<usize, Vec<u64>>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Textures given their host copy since [`make_waiting`] last ran.
@@ -1231,6 +1245,49 @@ fn wait_for(resource: usize, handle: u64) {
         // Made by another thread since the slot was looked at: that making
         // may have been taken by `make_waiting` before this slot was noted.
         texture_made(resource);
+    }
+}
+
+/// Registers `handle` as waiting for the deferred depth twin of `resource`.
+/// Returns `true` if the twin is still unmaterialized, or `false` if another
+/// thread materialized it concurrently.
+fn wait_for_twin(resource: usize, handle: u64) -> bool {
+    {
+        let mut waiting = TWIN_WAITING.lock().unwrap_or_else(|e| e.into_inner());
+        let slots = waiting.entry(resource).or_default();
+        if !slots.contains(&handle) {
+            slots.push(handle);
+        }
+    }
+    if crate::resource::twin_waits(resource as This) {
+        return true;
+    }
+    let mut waiting = TWIN_WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(slots) = waiting.get_mut(&resource) {
+        slots.retain(|&h| h != handle);
+        if slots.is_empty() {
+            waiting.remove(&resource);
+        }
+    }
+    false
+}
+
+/// Remakes every deferred UAV descriptor slot that was waiting for the depth
+/// twin of `resource`, synchronously right after `resource::ensure_twin`
+/// publishes the twin (outside `make_lock`).
+pub(crate) fn twin_made(resource: usize) {
+    let handles = TWIN_WAITING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&resource);
+    for handle in handles.into_iter().flatten() {
+        let Some((heap, index)) = shader_slot(handle) else {
+            continue;
+        };
+        let same = matches!(view(handle), Some(View::Unordered(r, _, _)) if r == resource);
+        if same && let Some(Some(host)) = heap.host.get() {
+            host.remake(index, handle, host::By::Draw);
+        }
     }
 }
 

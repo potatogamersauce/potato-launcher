@@ -16,7 +16,7 @@ using System.Web.Script.Serialization;
 static class App
 {
     public const string TitleId = "7952987A";
-    public static string Root, Version = "5.0.10";
+    public static string Root, Version = "6.0.1";
     public static IniFile Config;      // potato.ini
     public static bool Quiet;
 
@@ -32,9 +32,16 @@ static class App
     public static string Store(string mode) { return NoRays(mode) ? "fastest" : "balanced"; }
     /// auto: Ultra Performance has no ray tracing. on: Performance has none either. off: every mode has it where the card can do it.
     public static string SoftwareRt { get { string v = Get("game", "SoftwareRTMode", "auto").Trim().ToLowerInvariant(); return v == "on" || v == "off" ? v : "auto"; } }
-    /// Whether every ray misses in this mode: always on a card that cannot trace rays (whatever is chosen, as it could
-    /// not run otherwise), on others in Ultra Performance unless it was switched off, and in Performance when it was switched on.
-    public static bool NoRays(string mode) { var c = Hardware.Best(); if (c != null && c.Asked && !c.RayTracing) return true; return mode == "fastest" ? SoftwareRt != "off" || c == null || !c.Asked : mode == "performance" && SoftwareRt == "on"; }
+    /// Whether every ray misses in this mode: always on a card that cannot trace rays and always in Ultra Performance
+    /// (unless SoftwareRTMode=off). Performance, Balanced, Quality, and Ultra Quality keep Hardware RT ON for all
+    /// RT-capable GPUs (including RTX 3050 Laptop 4 GB), unless the user sets SoftwareRTMode=on.
+    public static bool NoRays(string mode)
+    {
+        var c = Hardware.Best();
+        if (c != null && c.Asked && !c.RayTracing) return true;
+        if (mode == "fastest") return SoftwareRt != "off" || c == null || !c.Asked;
+        return mode == "performance" && SoftwareRt == "on";
+    }
     /// From 5.0.9 on there are five modes. Performance without ray tracing became Ultra Performance, and Performance Quality is called
     /// Balanced. Nobody's settings change: the files the modes kept only get their new names.
     static void FiveModes(string m)
@@ -69,18 +76,31 @@ static class App
     public static string TitleDir { get { return Path.Combine(DataDir, TitleId); } }
     public static string SavesDir { get { return Path.Combine(TitleDir, "saves"); } }
     public static string CacheDir(string mode) { return Path.Combine(Full(Get("potato", "cache_folder", "cache")), "quality"); }
+    /// Engine backend toggle: "classic" (Classic 6.0) or "native" (Potato Native 6.0).
+    public static string Engine { get { var e = Get("potato", "engine", "classic").Trim().ToLowerInvariant(); return e == "native" ? "native" : "classic"; } }
+    public static bool NativeMode { get { return Engine == "native"; } }
+    public static string NativeTrial; // another folder beside it, for one run
+    public static string NativeDir { get { return Path.Combine(Root, "engines", NativeTrial ?? "native"); } }
+    public static string NativeExe { get { return Path.Combine(NativeDir, "potato-native.exe"); } }
+    public static string NativeDll { get { return Path.Combine(NativeDir, "potato_native.dll"); } }
+    public static string NativePackExe { get { return Path.Combine(NativeDir, "potato-pack.exe"); } }
+    public static string NativePack { get { return Path.Combine(NativeDir, "render.pack"); } }
+    public static bool NativeReady { get { return File.Exists(NativeExe) && File.Exists(NativeDll); } }
     public static string EngineDir(string mode) { return Path.Combine(Root, "engines", "fast"); }
     /// A folder in engines\fast with another build of the engine, for one start with --engine=folder.
     public static string Trial;
-    public static string RunDir(string mode) { return Trial != null ? Path.Combine(EngineDir(mode), Trial) : EngineDir(mode); }
+    public static string RunDir(string mode) { return NativeMode && Trial == null ? NativeDir : Trial != null ? Path.Combine(EngineDir(mode), Trial) : EngineDir(mode); }
     /// The NVIDIA driver keeps its shader memory setting under this name.
     public const string Program = "larp.exe";
-    public static string EngineExe(string mode) { return Path.Combine(RunDir(mode), Program); }
+    public static string EngineExe(string mode) { return NativeMode && Trial == null ? NativeExe : Path.Combine(RunDir(mode), Program); }
     /// Extra content of the game, by its number in the store. The game only shows it when it is listed at the start.
     public static readonly KeyValuePair<string, string>[] AddOns = { new KeyValuePair<string, string>("ultimate_edition", "9PN4LLBR8RCH"), new KeyValuePair<string, string>("vice_city_pack", "9PLVSSH8849X") };
     public static string ShaderDir(string mode) { return Path.Combine(RunDir(mode), NoRays(mode) ? "shader-replace-no-rays" : "shader-replace"); }
     public static string KeysFile(string mode) { return Path.Combine(Root, "controls.ini"); }
-    public static string Console { get { return Get("game", "console", "series-s") == "series-x" ? "series-x" : "series-s"; } }
+    /// Player-selected console profile: "series-s", "series-x", "ps5", or "ps5-pro".
+    public static string ConsoleProfile { get { var p = Get("game", "console", "series-s").Trim().ToLowerInvariant(); return p == "series-x" || p == "ps5" || p == "ps5-pro" ? p : "series-s"; } }
+    /// Engine `--console` target (`series-s` or `series-x`; `ps5`/`ps5-pro` run on the `series-x` memory/shader tier with console profile overrides).
+    public static string Console { get { return ConsoleProfile == "series-s" ? "series-s" : "series-x"; } }
     public static string LogsDir { get { return Path.Combine(Root, "logs"); } }
     public static string Name(string mode) { return mode == "fastest" ? "Ultra Performance" : mode == "high" ? "Quality" : mode == "ultra" ? "Ultra Quality" : char.ToUpperInvariant(mode[0]) + mode.Substring(1); }
 
@@ -165,10 +185,16 @@ class Names { public string k, e, n, d; public string[] c; public bool r; public
 /// One setting of the engine.
 class Setting
 {
-    public string Label, Help, Group, Section, Store; public int Place;
+    public string Label, Help, Group, Section, Store, Engine; public int Place;
     public Dictionary<string, string> Texts; // how a value is shown, when that differs from the value
     public Names A;
     public string[] Choices;
+    /// What each engine takes, from the engines' own source (engine-settings.json, made by parity.py). An engine that is not in it does not have the setting.
+    public Dictionary<string, string[]> Takes = new Dictionary<string, string[]>();
+    public bool Works { get { return Takes.Count == 0 || Takes.ContainsKey(App.Engine); } }
+    /// The choices the chosen engine accepts.
+    public string[] Offered { get { string[] t; if (!Takes.TryGetValue(App.Engine, out t) || A.k == "resolution") return Choices; var l = Choices.Where(c => t.Contains(c, StringComparer.OrdinalIgnoreCase)).ToArray(); return l.Length == 0 ? Choices : l; } }
+    public bool MatchesEngine { get { return string.IsNullOrEmpty(Engine) || string.Equals(Engine, App.Engine, StringComparison.OrdinalIgnoreCase); } }
     public string Id { get { return A.k; } }
     public bool NeedsRestart { get { return Store != null || A.r || Note != ""; } }
     public string Note { get { return A.n; } }
@@ -181,39 +207,43 @@ static class Catalog
     /// The pages of the settings, each in sections. Often has the ones most players look for, which stand on their own page as well.
     public const string Often = "Most used";
     static readonly string[] pages = {
-        "Screen|Window|display_mode resolution stretch scaling_mode larp_no_tearing sync_interval frame_rate desired_fps",
-        "Screen|Brightness|gamma exposure",
+        "Screen|Window|display_mode resolution stretch scaling_mode larp_no_tearing sync_interval frame_rate menu_fps_cap high_res_timer desired_fps",
+        "Screen|Brightness and color|gamma exposure color_temperature shadow_lift dark_edges yellow_filter",
+        "Screen|HDR|hdr hdr_peak_brightness hdr_paper_white hdr_ui_nits hdr_brightness hdr_black_level",
         "Screen|Game interface|language hud_placement hud_scale larp_ui_half map_msaa",
-        "Upscaling and frames|Upscaler|upscaler upscaler_mode upscaler_sharpening sharpen_intensity larp_dlss_preset ray_reconstruction rr_preset taa",
-        "Upscaling and frames|Frame generation|frame_generation frame_generator larp_anr fg_even fg_even_ticks xess_fg_interface fg_backend mfg_unlocker",
+        "Upscaling and frames|Upscaler|upscaler upscaler_mode upscaler_sharpening upscaler_sharpener sharpen_intensity despeckle sharpen_moving larp_dlss_preset fsr4_int8 ray_reconstruction rr_preset taa",
+        "Upscaling and frames|Frame generation|frame_generation frame_generator mvfg_async mvfg_hudless ngx_fg_hudless_self fg_turn_reset xefg_frame_time larp_anr fg_even fg_even_ticks xess_fg_interface fg_backend mfg_unlocker",
+        "Upscaling and frames|Neural Rendering & Warp|neural_rendering neural_rendering_scale nr_preset nr_intensity nr_passes nr_color_tone frame_warp frame_warp_reach",
         "Upscaling and frames|Button delay|reflex reflex_with_xess",
         "Upscaling and frames|Extras|larp_optiscaler nvapi_cvv",
-        "World|People and traffic|crowd_density traffic_density vehicle_hd_count vehicle_lod_bias damage_models_enabled",
+        "World|People and traffic|crowd_density traffic_density cutscene_full vehicle_hd_count vehicle_lod_bias damage_models_enabled",
         "World|What you see far away|object_detail_distance grass_lod small_cull_threshold imposter_quality",
-        "World|Trees and ground|tree_quality tree_tessellation_enabled tessellation",
+        "World|Trees, ground and weather|tree_quality tree_tessellation_enabled tessellation weather",
         "World|Water and rain|rain_fix water_quality water_reflection_res_x water_reflection_res_y water_reflection_ssr water_simulation_quality water_surface_wave_sim_quality water_tessellation_quality water_lighting_quality",
-        "Textures|Sharpness|texture_detail larp_force_af texture_quality texture_level_bias pom_quality decal_quality decoration_texture_shift",
-        "Textures|Graphics memory|larp_tier_a_tune larp_extreme_tune larp_dstorage_cache_gb texture_streaming_quality texture_upgrades_a_frame hair_gpu_memory_budget",
+        "Textures|Sharpness|texture_detail sharper_textures mip_bias larp_force_af texture_quality texture_level_bias pom_quality decal_quality decoration_texture_shift",
+        "Textures|Graphics memory|larp_tier_a_tune larp_extreme_tune vram_reserve memory_governor compact_backoff kept_mips_mb dstorage_lift larp_dstorage_cache_gb texture_streaming_quality texture_upgrades_a_frame hair_gpu_memory_budget",
         "Textures|Limits|people_texture_limit people_props_texture_limit vehicle_texture_limit weapon_texture_limit",
         "Textures|Texture distance|texture_distance_all texture_distance_high_mat texture_distance_medium_mat texture_distance_low_mat texture_distance_buildings texture_distance_objects texture_distance_hd_models texture_distance_lone_hd texture_distance_distant texture_distance_far_1 texture_distance_far_2 texture_distance_far_3 texture_distance_far_4",
-        "Light and shadows|Light|lighting_quality global_illumination_quality reflection_quality mirror_quality alpha_transmission ssro_sample_count timecycle_quality",
-        "Light and shadows|Shadows|directional_shadow_quality local_shadow_quality directional_screen_space_shadow_quality shadow_soft_shadows shadow_long_shadows shadow_grass_shadows shadow_particle_shadows shadow_alpha_shadow_quality shadow_alpha_tinted_shadows world_height_shadow_quality",
-        "Light and shadows|Ray tracing|software_rt bvh_quality rt_directional_shadows rt_local_shadows rt_lod_light_shadows rt_dynamic_shadows",
-        "Light and shadows|Fog and light beams|volumetrics_quality volumetrics_lighting_quality volumetrics_raymarch_resolution_unclamped",
+        "Light and shadows|Light|lighting_quality global_illumination_quality reflection_quality mirror_quality room_light alpha_transmission ssro_sample_count timecycle_quality",
+        "Light and shadows|Shadows|directional_shadow_quality local_shadow_quality directional_screen_space_shadow_quality shadow_soft_shadows shadow_long_shadows shadow_grass_shadows shadow_particle_shadows shadow_alpha_shadow_quality shadow_alpha_tinted_shadows world_height_shadow_quality sun_tile_pack sun_tile_lean twins_rest",
+        "Light and shadows|Ray tracing|ray_tracing software_rt path_tracing standalone_rtao full_reflections distant_rt_shadows bvh_quality rt_directional_shadows rt_local_shadows rt_lod_light_shadows rt_dynamic_shadows",
+        "Light and shadows|Fog and light beams|volumetrics_quality volumetrics_lighting_quality volumetrics_raymarch_resolution_unclamped fog_cap fog_replace",
         "Effects|Far away|distance_blur distance_haze",
         "Effects|Blur|depth_of_field motion_blur motion_blur_limit motion_blur_scale",
         "Effects|Picture filter|color_filter color_filter_strength filter_vibrance filter_contrast filter_sharpen",
-        "Effects|Camera lens|light_glow lens_flares lens_flares_screen_res_div_exponent vignette film_grain chromatic_aberration",
-        "Effects|First person|first_person fov_on_foot fov_in_vehicle",
+        "Effects|Camera lens|light_glow lens_flares heat_haze lens_flares_screen_res_div_exponent vignette film_grain chromatic_aberration",
+        "Effects|Camera|first_person first_person_fov fov_on_foot fov_in_vehicle third_person_fov",
         "Controls|Input|controls prompts larp_aim_assist larp_lmb_melee",
         "Controls|PlayStation controller|larp_dualsense ds_triggers ds_trigger_strength ds_haptics haptics_gain ds_speaker ds_lightbar",
-        "Performance panel|Panel|perf_overlay panel_scale panel_corner panel_opacity panel_color panel_small_detail advisor",
+        "Performance panel|Panel|perf_overlay panel_scale panel_corner panel_opacity panel_color panel_small_detail perf_alerts advisor achievements",
         "Fine tuning|Detail|graphics_quality_preset particle_quality subsurface_scatter_quality deepsurface_quality fur_display_quality hair_simulation_quality",
+        "Fine tuning|Memory and CPU|pso_lru pso_first_bind_lock pso_create_in_turn defer_depth_twins twin_narrow_sync pre_rt_build_narrow card_awake memory_settle core_policy",
+        "Fine tuning|Audio|audio_lock audio_buffer_ms",
         "Fine tuning|Graphics card|async_compute_enabled transfer_queues_enabled vrs_enabled" };
     static readonly string[] often = "display_mode resolution upscaler upscaler_mode frame_generation frame_generator distance_blur distance_haze texture_detail crowd_density traffic_density object_detail_distance motion_blur light_glow gamma hud_scale larp_aim_assist perf_overlay".Split(' ');
     public static readonly string[] Groups = new[] { Often }.Concat(pages.Select(p => p.Split('|')[0]).Distinct()).ToArray();
-    /// The settings of a page in their order.
-    public static IEnumerable<Setting> Page(string group) { return group == Often ? often.Select(k => All.First(s => s.Id == k)) : All.Where(s => s.Group == group).OrderBy(s => s.Place); }
+    /// The settings of a page in their order, filtered to the currently active engine.
+    public static IEnumerable<Setting> Page(string group) { return (group == Often ? often.Select(k => All.First(s => s.Id == k)) : All.Where(s => s.Group == group).OrderBy(s => s.Place)).Where(s => s.MatchesEngine); }
     /// Puts each setting where the table has it. One the table does not name comes last, so none is lost.
     static void Arrange()
     {
@@ -228,10 +258,12 @@ static class Catalog
         var root = (Dictionary<string, object>)js.DeserializeObject(text);
         foreach (Dictionary<string, object> d in (object[])root["settings"])
         {
-            var s = new Setting { Label = (string)d["label"], Help = (string)d["help"], Group = (string)d["group"], Store = d.ContainsKey("store") ? (string)d["store"] : null, A = Read(d, "a") }; object t; if (d.TryGetValue("t", out t)) s.Texts = ((Dictionary<string, object>)t).ToDictionary(x => x.Key, x => (string)x.Value);
+            var s = new Setting { Label = (string)d["label"], Help = (string)d["help"], Group = (string)d["group"], Store = d.ContainsKey("store") ? (string)d["store"] : null, Engine = d.ContainsKey("engine") ? (string)d["engine"] : "", A = Read(d, "a") }; object t; if (d.TryGetValue("t", out t)) s.Texts = ((Dictionary<string, object>)t).ToDictionary(x => x.Key, x => (string)x.Value);
             s.Choices = s.A.c.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             All.Add(s);
         }
+        string facts; using (var r = new StreamReader(App.Resource("engine-settings.json"), Encoding.UTF8)) facts = r.ReadToEnd();
+        var by = (Dictionary<string, object>)js.DeserializeObject(facts); foreach (var s in All) { object f; if (by.TryGetValue(s.Id, out f)) foreach (var kv in (Dictionary<string, object>)f) s.Takes[kv.Key] = ((object[])kv.Value).Cast<string>().ToArray(); }
         Arrange();
         foreach (var kv in (Dictionary<string, object>)root["options"]) Options[kv.Key] = ((object[])kv.Value).Cast<string>().ToArray();
     }
@@ -264,7 +296,8 @@ static class GameSettings
         if (!File.Exists(MenuPath) && File.Exists(MenuDefaults)) { Directory.CreateDirectory(App.TitleDir); File.Copy(MenuDefaults, MenuPath); }
         ClearFog(); MorePeople(); LightEdges(); FinerPicture(); FasterTextures(); menu = IniFile.Load(MenuPath, false); menuDefaults = IniFile.Load(MenuDefaults, false);
         file = IniFile.Load(FilePath, false); defaults = IniFile.Load(DefaultPath, false); var c = Hardware.Best(); if (c == null) return;
-        Change(defaults, Hardware.Changes(c, App.Mode)); if (fresh) { Change(file, Hardware.Changes(c, App.Mode)); file.Save(); }
+        Change(defaults, Hardware.Changes(c, App.Mode)); Change(defaults, Hardware.ConsoleProfileChanges(c, App.ConsoleProfile));
+        if (fresh) { Change(file, Hardware.Changes(c, App.Mode)); Change(file, Hardware.ConsoleProfileChanges(c, App.ConsoleProfile)); file.Save(); }
     }
     /// Up to 5.0.4 Potato set the quality of fog and light beams itself, which made the beams of coloured lamps blurred and speckled.
     /// Once, the value it had put in is taken out, so the game uses its own; any other is the player's choice and stays.
@@ -283,7 +316,11 @@ static class GameSettings
     /// what lies ahead stayed flat for long. 80 at 15 frames is what 20 are at 60.
     static void FasterTextures()
     {
-        if (App.Quiet || App.Get("potato", "textures_own", "") == "1") return;
+        if (App.Quiet) return;
+        // 6.0.0 wrote 32 and 60 here, which neither engine takes.
+        Action<string> valid = f => { if (!File.Exists(f)) return; var i = IniFile.Load(f, false); string v = i.Get(null, "texture_upgrades_a_frame"); if (v != "32" && v != "60") return; i.Set(sections[1], "texture_upgrades_a_frame", v == "32" ? "40" : "80", true); i.Save(); };
+        valid(FilePath); foreach (var m in App.Modes) valid(ModeFile(m));
+        if (App.Get("potato", "textures_own", "") == "1") return;
         Action<string, string> more = (f, mode) =>
         {
             if (!File.Exists(f)) return; var i = IniFile.Load(f, false);
@@ -384,7 +421,7 @@ static class GameSettings
     public static void SwitchMode(string from, string to)
     {
         file = IniFile.Load(FilePath, false); Directory.CreateDirectory(SetsDir); if (File.Exists(FilePath)) File.Copy(FilePath, ModeFile(from), true);
-        App.Put("potato", "mode", to); var c = Hardware.Best(); defaults = IniFile.Load(DefaultPath, false); if (c != null) Change(defaults, Hardware.Changes(c, to));
+        App.Put("potato", "mode", to); var c = Hardware.Best(); defaults = IniFile.Load(DefaultPath, false); if (c != null) { Change(defaults, Hardware.Changes(c, to)); Change(defaults, Hardware.ConsoleProfileChanges(c, App.ConsoleProfile)); }
         var old = file; bool kept = File.Exists(ModeFile(to)); file = kept ? IniFile.Load(ModeFile(to), false) : Made(null); file.Path = FilePath;
         foreach (var kv in old.Items(null).Where(kv => Free(kv.Key))) { var s = Find(kv.Key); if (s != null) file.Set(sections[s.A.s], kv.Key, kv.Value, true); }
         file.Save(); App.Log("mode " + from + " -> " + to + (kept ? ", its own settings" : ", settings made for this card"));
@@ -404,7 +441,7 @@ static class GameSettings
         Directory.CreateDirectory(SetsDir); string to = Path.Combine(SetsDir, "Backup " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + ".ini"); File.Copy(FilePath, to, true); return to;
     }
     /// The settings Potato has for this card. The ones in use now are kept as a backup.
-    static IniFile Made(string kind) { var f = IniFile.Load(DefaultPath, false); var c = Hardware.Best(); if (c != null) { Change(f, Hardware.Changes(c, App.Mode)); if (kind != null) Change(f, Hardware.Preset(c, kind)); } return f; }
+    static IniFile Made(string kind) { var f = IniFile.Load(DefaultPath, false); var c = Hardware.Best(); if (c != null) { Change(f, Hardware.Changes(c, App.Mode)); Change(f, Hardware.ConsoleProfileChanges(c, App.ConsoleProfile)); if (kind != null) Change(f, Hardware.Preset(c, kind)); } return f; }
     static bool Free(string k) { return k == "frame_generation" || k == "frame_generator" || k == "rain_fix" || k == "first_person" || k == "fov_on_foot" || k == "fov_in_vehicle"; } // chosen on their own, so a look leaves them alone
     /// The look in use: "faster", "card" or "sharper". Null when the settings are the player's own.
     public static string Look() { foreach (var k in new[] { "card", "faster", "sharper" }) { var f = Made(k == "card" ? null : k); if (f.Items(null).All(kv => Free(kv.Key) || string.Equals(file.Get(null, kv.Key) ?? "default", kv.Value, StringComparison.OrdinalIgnoreCase))) return k; } return null; }

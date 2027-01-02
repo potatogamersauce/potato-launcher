@@ -47,7 +47,8 @@ const HUD_SHOP_MENU: u32 = 0x4ce0_2008; // joaat("shop_menu")
 /// Radians per mouse count at `sensitivity = 1.0` (Darner's default).
 const DEFAULT_CAMERA_SENS: f32 = 0.0015;
 /// The camera counts as live while the title asked for it this recently.
-const LIVE_US: u64 = 100_000;
+/// Raised from 100 ms to 500 ms so frame-time spikes do not drop direct mouse input.
+const LIVE_US: u64 = 500_000;
 /// A second look camera that asks within this time gets the same motion.
 const BLEND_US: u64 = 1_500;
 /// Maximum age of the cached radial-wheel hint before falling back to a live HUD check.
@@ -209,7 +210,13 @@ fn take_motion(block: usize) -> (i32, i32) {
     }
     let dx = CAM_DX.swap(0, Ordering::AcqRel);
     let dy = CAM_DY.swap(0, Ordering::AcqRel);
-    let (dx, dy) = if last == 0 || now.saturating_sub(last) >= LIVE_US { (0, 0) } else { (dx, dy) };
+    let (dx, dy) = if last == 0 || now.saturating_sub(last) >= LIVE_US {
+        (0, 0)
+    } else {
+        // Clamp extreme per-frame spikes accumulated during stalls to prevent camera snap/jitter
+        // while keeping normal 1:1 mouse movement completely untouched.
+        (dx.clamp(-240, 240), dy.clamp(-240, 240))
+    };
     *latch = (block, now, dx, dy);
     (dx, dy)
 }

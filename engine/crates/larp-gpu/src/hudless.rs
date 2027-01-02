@@ -40,12 +40,22 @@ use crate::pipeline::host::HostPipeline;
 /// blake3's first 16 hex digits), as `victory-gpu` names the same draw.
 pub(crate) const INTERFACE_COMPOSITE: [&str; 2] = ["0602c2384acbb3b2", "a78d088fa55aa495"];
 
+/// Whether MVFG consumes pre-UI hudless frames and composites the interface
+/// back unmoved via `PASS 7` (`LARP_MVFG_HUDLESS`, default on).
+pub(crate) fn mvfg_hudless_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !std::env::var("LARP_MVFG_HUDLESS")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
+}
+
 /// Pure decision for [`wanted`]: frame generation must be active, not opted out
-/// via `LARP_FG_HUDLESS=0`, and NOT `Generator::Mvfg` (which consumes `kept`
-/// directly and never reads hudless copies, avoiding ~48 MB dead VRAM + ~0.2 ms GPU).
+/// via `LARP_FG_HUDLESS=0`, and either not MVFG or `mvfg_hudless` enabled.
 #[inline]
-fn wanted_for(off: bool, generated_each: u32, running: Option<crate::dlssfg::Generator>) -> bool {
-    !off && generated_each != 0 && running != Some(crate::dlssfg::Generator::Mvfg)
+fn wanted_for(off: bool, generated_each: u32, running: Option<crate::dlssfg::Generator>, mvfg_hudless: bool) -> bool {
+    !off && generated_each != 0 && (running != Some(crate::dlssfg::Generator::Mvfg) || mvfg_hudless)
 }
 
 /// Whether draws are looked at for the colour without the interface:
@@ -69,7 +79,7 @@ pub(crate) fn wanted() -> bool {
     if !off && crate::xefg::presents() {
         return true;
     }
-    wanted_for(off, crate::dlssfg::generated_each(), crate::dlssfg::running())
+    wanted_for(off, crate::dlssfg::generated_each(), crate::dlssfg::running(), mvfg_hudless_enabled())
 }
 
 /// The host textures of the last presents (their addresses): the textures
@@ -443,12 +453,13 @@ mod tests {
 
     #[test]
     fn wanted_is_false_for_mvfg_and_ring_shrinks_under_fence_cap() {
-        assert!(!wanted_for(false, 1, Some(Generator::Mvfg)));
-        assert!(!wanted_for(false, 0, Some(Generator::Dlss)));
-        assert!(!wanted_for(true, 1, Some(Generator::Dlss)));
-        assert!(wanted_for(false, 1, Some(Generator::Dlss)));
-        assert!(wanted_for(false, 1, Some(Generator::Fsr)));
-        assert!(wanted_for(false, 1, Some(Generator::Ditto)));
+        assert!(!wanted_for(false, 1, Some(Generator::Mvfg), false));
+        assert!(wanted_for(false, 1, Some(Generator::Mvfg), true));
+        assert!(!wanted_for(false, 0, Some(Generator::Dlss), true));
+        assert!(!wanted_for(true, 1, Some(Generator::Dlss), true));
+        assert!(wanted_for(false, 1, Some(Generator::Dlss), false));
+        assert!(wanted_for(false, 1, Some(Generator::Fsr), false));
+        assert!(wanted_for(false, 1, Some(Generator::Ditto), false));
         assert_eq!(active_ring_slots(true), HUD_RING_CAPPED);
         assert_eq!(HUD_RING_CAPPED, 3);
         assert_eq!(active_ring_slots(false), HUD_RING);

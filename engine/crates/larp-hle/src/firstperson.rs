@@ -33,12 +33,11 @@ pub fn set(on: bool) {
     }
 }
 
-/// The ms since first person was left while playing, if it is off after
-/// having been on: the title plays a splash of water with that
-/// (`crate::modules::gameinput::haptics`).
-pub fn since_left_ms() -> Option<u64> {
+/// The ms since first person was last switched, on or off: the title plays
+/// a splash of water with that (`crate::modules::gameinput::haptics`).
+pub fn since_switch_ms() -> Option<u64> {
     let at = SWITCHED.load(Ordering::Acquire);
-    (at != 0 && !on()).then(|| clock().saturating_sub(at))
+    (at != 0).then(|| clock().saturating_sub(at))
 }
 
 /// The prompt in the title's camera menu was pressed (`crate::fpmenu`), not yet taken.

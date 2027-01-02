@@ -55,7 +55,7 @@ const STALE: &str = "another build's, replaced at the next save";
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 130] = [
+const RUNTIME_ONLY: [&str; 162] = [
     // What a pipeline is made of does not follow from these (added in this modified version): the title's
     // recording threads, when barriers are sent, which host queue runs a list, how pictures are paced.
     "LARP_RESTART_FILE",
@@ -113,6 +113,28 @@ const RUNTIME_ONLY: [&str; 130] = [
     "LARP_TIER_A_TUNE",
     "LARP_EXTREME_TUNE",
     "LARP_ALPHA_TRANS_LOW",
+    "LARP_PSO_CREATE_IN_TURN",
+    "LARP_PSO_FIRST_BIND_LOCK",
+    "LARP_DEFER_DEPTH_TWINS",
+    "LARP_CARD_AWAKE",
+    "LARP_XEFG_FRAME_TIME",
+    "LARP_FG_TURN_RESET",
+    "LARP_ACHIEVEMENTS",
+    "LARP_ACHIEVEMENT_TOASTS",
+    "LARP_ACHIEVEMENT_SIZE",
+    "LARP_ACHIEVEMENT_PLACE",
+    "LARP_ACHIEVEMENT_VOLUME",
+    "LARP_ACHIEVEMENT_PROGRESS",
+    "LARP_MVFG_HUDLESS",
+    "LARP_NGX_FG_HUDLESS_SELF",
+    "LARP_MVFG_ASYNC",
+    "LARP_COMPACT_BACKOFF",
+    "LARP_TWIN_NARROW_SYNC",
+    "LARP_PRE_RT_BUILD_NARROW",
+    "LARP_VRAM_RESERVE",
+    "LARP_HIGH_RES_TIMER",
+    "LARP_MENU_FPS_CAP",
+    "LARP_CORE_POLICY",
     "LARP_VOL_RAYMARCH_LOW",
     "LARP_BARRIER_NO_COPY_SYNC",
     "LARP_CLEAR_POOLED_RT",
@@ -191,6 +213,17 @@ const RUNTIME_ONLY: [&str; 130] = [
     "LARP_MODS_DISABLED",
     "LARP_HOST_NAME",
     "LARP_ALLOW_PROXY_MODS",
+    // Potato 6.0.0 non-shader runtime, UI, launcher, and FG knobs
+    "LARP_OVERLAY_THEME",
+    "LARP_F1_MENU",
+    "LARP_ENGINE",
+    "LARP_CONSOLE",
+    "LARP_STREAM_BUDGET_MB",
+    "LARP_XEFG_UI_MODE",
+    "LARP_VOLUMETRICS_UNCLAMPED_ALLOW",
+    "LARP_AIM_ASSIST",
+    "LARP_ANR",
+    "LARP_OPTISCALER",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 4] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_AUDIO_", "LARP_XMA_"];

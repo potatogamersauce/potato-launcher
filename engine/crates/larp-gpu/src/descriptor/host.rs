@@ -1938,7 +1938,13 @@ impl HostHeap {
                     super::stated_late(texture);
                 }
             }
-            let later = !for_draw && (view.is_buffer() || waiting.is_some());
+            let twin_deferred = if !for_draw && waiting.is_none() && !view.is_buffer() {
+                view.waiting_twin()
+                    .is_some_and(|twin_res| super::wait_for_twin(twin_res, handle))
+            } else {
+                false
+            };
+            let later = !for_draw && (view.is_buffer() || waiting.is_some() || twin_deferred);
             self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
             self.made[index as usize].store(if later { 0 } else { key }, std::sync::atomic::Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]

@@ -33,20 +33,153 @@ class Runner
         if (!File.Exists(App.GameExe)) return "The game was not found in:\n" + App.Shown(App.GameDir) + "\n\nChoose the game folder in Setup.";
         var gone = GameFiles.Missing(true); if (gone.Count > 0) return "The game folder is not complete. Missing: " + GameFiles.List(gone) + ".\n\nCopy the game again in full.";
         var card = Hardware.Best(); if (card != null && card.Asked && !card.MeshShaders) return "The game cannot run on the " + card.Name + ": it lacks mesh shaders, or its driver is too old to offer them. It needs a GTX 16, RTX, RX 6000 or Arc card or newer. If yours is one of these, update its driver.";
-        string home = App.RunDir(mode);
-        foreach (var need in new[] { App.EngineExe(mode), Path.Combine(home, @"D3D12\D3D12Core.dll"), App.ShaderDir(mode) })
-            if (!File.Exists(need) && !Directory.Exists(need)) return "A Potato file is missing:\n" + need;
+        if (App.NativeMode && App.Trial == null)
+        {
+            if (!App.NativeReady) return "Native PC engine files are not installed yet in:\n" + App.NativeDir + "\n\nBuild the Native PC workspace (`native/`) or switch Engine back to Classic.";
+        }
+        else
+        {
+            string home = App.RunDir(mode);
+            foreach (var need in new[] { App.EngineExe(mode), Path.Combine(home, @"D3D12\D3D12Core.dll"), App.ShaderDir(mode) })
+                if (!File.Exists(need) && !Directory.Exists(need)) return "A Potato file is missing:\n" + need;
+        }
         string busy = App.Busy(); if (busy == "game") return "The game is already running. Close it first.";
         if (busy == "shaders") return "Another launcher is compiling shaders. Wait until it is done, because both would slow each other down.";
         return null;
     }
     public static long FreeGb(string mode) { try { return new DriveInfo(Path.GetPathRoot(App.CacheDir(mode))).AvailableFreeSpace >> 30; } catch { return 999; } }
 
+    /// Ensures the Native PC pipeline cache folder exists and compiles `render.pack` from the game folder via `potato-pack.exe` if missing (or when `force` is true).
+    /// What made render.pack (the tool's hash and whether it has the ray tracing shaders), kept beside it.
+    static string PackStamp { get { return App.NativePack + ".made"; } }
+
+    static string PackTool()
+    {
+        using (var sha = System.Security.Cryptography.SHA256.Create()) using (var f = File.OpenRead(App.NativePackExe))
+            return BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").Substring(0, 32).ToLowerInvariant();
+    }
+
+    /// Makes render.pack when it is missing, was made by another version, or lacks the ray tracing shaders that are wanted now.
+    /// What did not change is taken over from the pack there is, which stays in place until the new one is complete.
+    public static void EnsureNativePack(string mode, bool force = false, Action<double, string> onProgress = null)
+    {
+        Directory.CreateDirectory(Path.Combine(App.CacheDir(mode), "pipelines", "pc"));
+        bool had = File.Exists(App.NativePack), noRays = App.NoRays(mode);
+        if (had && !File.Exists(App.NativePackExe)) return;
+        string tool = File.Exists(App.NativePackExe) ? PackTool() : "", made = had && File.Exists(PackStamp) ? File.ReadAllText(PackStamp).Trim() : "";
+        if (had && !force && made.StartsWith(tool) && (noRays || !made.EndsWith("no-rays"))) return;
+        try { MakeNativePack(noRays, had && !force, tool, onProgress); }
+        catch (Exception x)
+        {
+            try { File.Delete(App.NativePack + ".new"); } catch (IOException) { }
+            if (!had || force) throw;
+            App.Log("native: render.pack could not be updated, the one there is stays in use: " + x.Message);
+        }
+    }
+
+    static void MakeNativePack(bool noRays, bool reuse, string tool, Action<double, string> onProgress)
+    {
+        if (!File.Exists(App.NativePackExe)) throw new Exception("Native PC pack compiler is missing: " + App.NativePackExe);
+        Directory.CreateDirectory(App.LogsDir);
+        var card = Hardware.Best();
+        string gpuFlags = card != null && card.Amd ? "--amd" : card != null && !card.Nvidia ? "--other" : "--card nvidia-32+half";
+        if (noRays) gpuFlags += " --no-rays";
+        string made = App.NativePack + ".new";
+        if (reuse) gpuFlags += " --before \"" + App.NativePack + "\"";
+        string logPath = Path.Combine(App.LogsDir, "native-pack.log");
+        string args = "\"" + App.GameDir + "\" \"" + made + "\" " + gpuFlags;
+        App.Log("native: compiling render.pack via potato-pack.exe " + gpuFlags);
+        if (onProgress != null) onProgress(0.02, "Scanning shader archives for Native PC render.pack...");
+        var psi = new ProcessStartInfo(App.NativePackExe, args)
+        {
+            WorkingDirectory = App.NativeDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        Action<string> parseLine = line =>
+        {
+            if (onProgress == null || string.IsNullOrEmpty(line)) return;
+            var m = Regex.Match(line, @"^\s*(\d+)\s+of\s+(\d+)(?:,\s*(\d+)\s*s)?");
+            if (!m.Success) return;
+            int done, total, secs = 0;
+            if (!int.TryParse(m.Groups[1].Value, out done) || !int.TryParse(m.Groups[2].Value, out total) || total <= 0) return;
+            if (m.Groups[3].Success) int.TryParse(m.Groups[3].Value, out secs);
+            double pct = Math.Max(0, Math.Min(1, (double)done / total));
+            double part = Math.Min(0.95, 0.02 + 0.93 * pct);
+            int rem = done > 0 && secs > 0 ? (int)Math.Round(secs * ((double)(total - done) / done)) : 0;
+            string eta = rem > 0 ? " · ~" + rem + "s left" : "";
+            onProgress(part, string.Format(System.Globalization.CultureInfo.InvariantCulture, "Compiling Native PC render.pack: {0:N0} / {1:N0} ({2:0}%){3}", done, total, pct * 100.0, eta));
+        };
+        using (var log = new StreamWriter(logPath, false, Encoding.UTF8))
+        using (var p = Process.Start(psi))
+        {
+            if (p == null) throw new Exception("Could not start potato-pack.exe.");
+            object sync = new object(); int heard = Environment.TickCount;
+            p.OutputDataReceived += (s, e) => { if (e.Data != null) { Volatile.Write(ref heard, Environment.TickCount); lock (sync) log.WriteLine(e.Data); parseLine(e.Data); } };
+            p.ErrorDataReceived += (s, e) => { if (e.Data != null) { Volatile.Write(ref heard, Environment.TickCount); lock (sync) log.WriteLine(e.Data); parseLine(e.Data); } };
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            // However long it takes on a slow PC, as long as it says something: a limit of 15 minutes stopped it at 90 % on an i5-11400H.
+            while (!p.WaitForExit(5000)) if (Environment.TickCount - Volatile.Read(ref heard) > 10 * 60 * 1000) { try { p.Kill(); } catch { } throw new Exception("Compiling render.pack stood still for 10 minutes. Details are in logs\\native-pack.log."); }
+            p.WaitForExit();
+            if (p.ExitCode != 0) throw new Exception("Compiling render.pack failed (code " + p.ExitCode + "). Details are in logs\\native-pack.log.");
+        }
+        if (!File.Exists(made)) throw new Exception("Compiling render.pack made no file. Details are in logs\\native-pack.log.");
+        foreach (var end in new[] { "", ".recipe", ".missing.txt" })
+        {
+            string from = made + end, to = App.NativePack + end;
+            if (!File.Exists(from)) continue;
+            if (File.Exists(to)) File.Delete(to);
+            File.Move(from, to);
+        }
+        File.WriteAllText(PackStamp, tool + (noRays ? " no-rays" : " rays"));
+        if (onProgress != null) onProgress(0.96, "Building Native PC executable...");
+        App.Log("native: render.pack ready (" + new FileInfo(App.NativePack).Length + " bytes)");
+    }
+
+    public static string NativeGameExe { get { return Path.Combine(App.NativeDir, "PotatoNative.exe"); } }
+
+    /// Builds PotatoNative.exe beside potato_native.dll using `potato-native.exe pc-program` when missing, stale, or `force` is true.
+    public static void EnsureNativeProgram(bool force = false)
+    {
+        string outExe = NativeGameExe;
+        bool rebuild = force || !File.Exists(outExe) || File.GetLastWriteTimeUtc(App.NativeDll) > File.GetLastWriteTimeUtc(outExe);
+        if (!rebuild) return;
+        App.Log("native: building " + outExe + " via pc-program");
+        var psi = new ProcessStartInfo(App.NativeExe, "pc-program \"" + App.GameExe + "\" \"" + outExe + "\" \"Grand Theft Auto VI\"")
+        {
+            WorkingDirectory = App.NativeDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        using (var p = Process.Start(psi))
+        {
+            if (p == null) throw new Exception("Could not start potato-native.exe pc-program.");
+            string stdout = p.StandardOutput.ReadToEnd();
+            string stderr = p.StandardError.ReadToEnd();
+            if (!p.WaitForExit(60000)) { try { p.Kill(); } catch { } throw new Exception("Building PotatoNative.exe timed out after 60 s."); }
+            if (!string.IsNullOrWhiteSpace(stdout)) App.Log("native pc-program: " + stdout.Trim());
+            if (p.ExitCode != 0) throw new Exception("Native PC pc-program failed (code " + p.ExitCode + "): " + (string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim()));
+        }
+    }
+
     public static string Command(string mode)
     {
+        if (App.NativeMode && App.Trial == null) return "\"" + NativeGameExe + "\"";
         string budget = App.Get("fast", "stream_budget", ""); int mb;
+        var card = Hardware.Best();
         var cmd = new StringBuilder("\"" + App.EngineExe(mode) + "\" run \"" + App.GameExe + "\" --execute --console " + App.Console);
-        if (int.TryParse(budget, out mb)) cmd.Append(" --stream-budget ").Append(mb);
+        if (int.TryParse(budget, out mb))
+        {
+            // 6.0.0 wrote 2560 here for 4 GB cards: with less than 3072 autosaves fail and the phone and the map stay black after a while.
+            if (card != null && card.Gb >= 3.3 && card.Gb < 5.2 && mb == 2560) mb = 3072;
+            cmd.Append(" --stream-budget ").Append(mb);
+        }
+        else if (card != null && card.Gb < 5.2) cmd.Append(" --stream-budget ").Append(Hardware.RecommendedStreamBudget(card, false));
         if (int.TryParse(App.Get("game", "card_limit", ""), out mb)) cmd.Append(" --card-budget ").Append(mb);
         if (App.Get("game", "skip_intro", "1") == "1") cmd.Append(" -- -skipToIIS");
         return cmd.ToString();
@@ -61,19 +194,34 @@ class Runner
             if (!Regex.IsMatch(k, "^LARP_", RegexOptions.IgnoreCase)) env[k] = (string)e.Value;
         }
         string home = App.EngineDir(mode);
+        env["LARP_ENGINE"] = App.Engine;
         env["LARP_GAME_DIR"] = App.GameDir; env["LARP_DATA_DIR"] = App.DataDir; env["LARP_CACHE_DIR"] = App.CacheDir(mode);
-        env["LARP_SHADER_REPLACE"] = App.ShaderDir(mode);
+        if (!(App.NativeMode && App.Trial == null)) env["LARP_SHADER_REPLACE"] = App.ShaderDir(mode);
         env["LARP_DLSS_PATH"] = Path.Combine(home, "dlss"); env["LARP_XESS_PATH"] = Path.Combine(home, "xess");
         if (Directory.Exists(Path.Combine(home, "fsr"))) env["LARP_FSR_PATH"] = Path.Combine(home, "fsr");
         if (Directory.Exists(Path.Combine(home, "streamline"))) env["LARP_STREAMLINE_DIR"] = Path.Combine(home, "streamline");
         if (File.Exists(Path.Combine(home, "SDL3.dll"))) env["LARP_SDL_PATH"] = home;
 
         string mods = App.Get("potato", "mods_folder", "");
-        if (mods == "" || NoMods) env["LARP_NO_MODS"] = "1"; else env["LARP_MODS_DIR"] = App.Full(mods);
+        string resolvedMods = mods == "" || NoMods ? "" : App.Full(mods);
+        if (resolvedMods == "") env["LARP_NO_MODS"] = "1"; else env["LARP_MODS_DIR"] = resolvedMods;
+        var hotkeys = ModHotkeys.Resolve(resolvedMods, App.Config);
+        if (hotkeys.Overlay != ModHotkeys.DefaultOverlay) env["LARP_OVERLAY_KEY"] = hotkeys.Overlay;
+        if (hotkeys.Menu != ModHotkeys.DefaultMenu) env["LARP_MENU_KEY"] = hotkeys.Menu;
+        env["LARP_POTATO_MODE"] = mode;
+        env["LARP_ACHIEVEMENTS"] = App.Get("fast", "LARP_ACHIEVEMENTS", "1"); // Native PC keeps them only when it is told to
         var owned = App.AddOns.Where(a => App.Get("potato", a.Key, "1") == "1").Select(a => a.Value).ToArray(); if (owned.Length > 0) env["LARP_OWNED"] = string.Join(",", owned);
-        string keys = App.KeysFile(mode); if (File.Exists(keys)) env["LARP_CONTROLS_INI"] = keys;
+        string keys = App.KeysFile(mode); KeyMap.SyncControlIni(keys); if (File.Exists(keys)) env["LARP_CONTROLS_INI"] = keys;
+        env["LARP_DUALSENSE"] = "auto";
         if (Hardware.Chosen != "") env["LARP_CARD"] = Hardware.Chosen; // the card the player picked on the Play page
-        if (App.NoRays(mode)) env["LARP_RT_OFF"] = "1"; // SoftwareRTMode
+        if (App.NoRays(mode))
+        {
+            env["LARP_RT_OFF"] = "1";
+            env["LARP_RAY_TRACING"] = "off";
+            env["LARP_PT_PLANT_SHADOWS"] = "0";
+            env["LARP_RT_TREE_DISTANCE"] = "0";
+            env["LARP_HAIR_TILE_SHADOWS"] = "off"; env["LARP_SUN_LAYERS"] = "all"; env["LARP_NO_RAYS_MAPS"] = "1"; // the shadows that rays would give are drawn as maps
+        } // SoftwareRTMode (Classic) + RT off (Native PC) + skip extra RT hooks
         // Below this many frames a second far and small things are thinned until the scene is light again.
         string floor = App.Get("game", "keep_fps", "auto"); env["LARP_FLOOR_FPS"] = floor != "auto" ? floor : mode == "high" ? "22" : mode == "ultra" ? "28" : mode == "fastest" ? "24" : mode == "performance" ? "20" : "18";
         string own = GameSettings.Own(); if (own != "") env["LARP_OWN_CHOICES"] = own; // the player's own values stay as they are
@@ -83,9 +231,64 @@ class Runner
 
         // XeSS frame generation is chosen before the engine reads settings.ini. Off Intel's cards it makes only 2x: from 3x on the engine's own generator (MVFG) does it.
         var ini = IniFile.Load(GameSettings.FilePath, false); string fg = Calm ? "off" : ini.Get(null, "frame_generation") ?? "off"; if (Calm) env["LARP_XESS_FG"] = "off";
+        string aspect = (App.Get("game", "aspect_ratio", "auto") ?? "auto").Trim();
+        if (aspect == "21:9" || aspect == "32:9") env["LARP_ULTRAWIDE"] = "1";
+        if (App.NativeMode && App.Trial == null)
+        {
+            var card = Hardware.Best();
+            env["LARP_CONSOLE"] = App.Console;
+            if (!string.IsNullOrEmpty(aspect) && !aspect.Equals("auto", StringComparison.OrdinalIgnoreCase)) env["LARP_ASPECT"] = aspect;
+            string res = ini.Get(null, "resolution");
+            if (!string.IsNullOrWhiteSpace(res) && !res.Equals("default", StringComparison.OrdinalIgnoreCase))
+                env["LARP_RESOLUTION"] = res.Trim();
+            else if (card != null && card.Gb < 5.2)
+                env["LARP_RESOLUTION"] = "1280x720";
+            if (card != null && card.Gb < 5.2)
+            {
+                env["LARP_PT_PLANT_SHADOWS"] = "0";
+                env["LARP_RT_TREE_DISTANCE"] = "0";
+                env["LARP_HAIR_TILE_SHADOWS"] = "off";
+            } // Keep Hardware RT active on RT-capable 4 GB cards while skipping heavy extra RT hooks
+            string budget = App.Get("fast", "stream_budget", ""); int mb;
+            if (card != null && card.Gb < 5.2)
+            {
+                env["LARP_STREAM_BUDGET_MB"] = (int.TryParse(budget, out mb) && mb > 0 && mb <= 1792 ? mb : 1792).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                // By what Windows really gives (3367 MiB here, not 3584): 200 MiB less in use and half as much pushed out, at the same fps.
+                env["LARP_PC_VRAM_4GB_OPT"] = "0";
+            }
+            else if (int.TryParse(budget, out mb) && mb > 0)
+                env["LARP_STREAM_BUDGET_MB"] = mb.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // One settings.ini for both engines: a value only Classic has gets the nearest one Native PC takes, for this start only.
+            Action<string, string, string> near = (key, name, use) => { string v = ini.Get(null, key); var st = GameSettings.Find(key); string[] takes; if (v == null || v == "default" || st == null || !st.Takes.TryGetValue("native", out takes) || takes.Contains(v, StringComparer.OrdinalIgnoreCase)) return;
+                double n; if (use == null) use = double.TryParse(v.TrimEnd('x'), out n) ? takes.Where(t => { double d; return double.TryParse(t.TrimEnd('x'), out d) && d <= n; }).OrderBy(t => double.Parse(t.TrimEnd('x'))).LastOrDefault() : null;
+                if (use == null) return; env[name] = use; App.Log("Native PC has no " + key + " = " + v + ", it starts with " + use); };
+            near("upscaler", "LARP_UPSCALER", "fsr"); near("frame_generator", "LARP_FRAME_GENERATOR", "fsr"); near("frame_generation", "LARP_FRAME_GENERATION", null); near("frame_rate", "LARP_FRAME_RATE", null);
+            // Classic gets this as a start argument.
+            env["LARP_SKIP_INTRO"] = App.Get("game", "skip_intro", "1") == "1" ? "on" : "off";
+            env["LARP_OVERLAY_THEME"] = "potato";
+            env["LARP_F1_MENU"] = "0";
+            var styleIni = IniFile.Load(Path.Combine(App.TitleDir, "menu_style.ini"), false);
+            string ctrlMode = (styleIni.Get(null, "controls") ?? "auto").Trim().ToLowerInvariant();
+            env["LARP_MNK"] = ctrlMode == "pad" ? "0" : "1";
+            string prompts = (styleIni.Get(null, "prompts") ?? "auto").Trim().ToLowerInvariant();
+            env["LARP_PROMPTS"] = prompts == "" ? "auto" : prompts;
+            if (App.Get("potato", "hud", "1") != "0" && string.IsNullOrWhiteSpace(ini.Get(null, "overlay_mode")))
+                env["LARP_PERF_OVERLAY"] = "mini";
+            if ((ini.Get(null, "volumetrics_raymarch_resolution_unclamped") ?? "").Trim().Equals("on", StringComparison.OrdinalIgnoreCase))
+                env["LARP_VOLUMETRICS_UNCLAMPED_ALLOW"] = "1";
+        }
+        var bestCard = Hardware.Best();
+        if (bestCard != null && bestCard.Gb < 5.2)
+        {
+            env["LARP_PSO_LRU"] = "1";
+            env["LARP_DEFER_DEPTH_TWINS"] = "1";
+            env["LARP_COMPACT_BACKOFF"] = "0";
+        }
         if (ini.Get(null, "frame_generator") == "xess" && fg != "off") env["LARP_XESS_FG"] = fg == "2x" || (Hardware.Best() != null && Hardware.Best().Intel) ? fg.TrimEnd('x') : "off";
         // Without Reflex the driver's own low latency mode holds back each picture XeSS presents, and the card waits.
         env["LARP_REFLEX_WITH_XEFG"] = "1";
+        // 6.0.0 wrote this fix down as off for everybody, and half lit squares on the ground turned black: once, it is on again.
+        if (App.Get("potato", "sun_tiles_601", "") != "1") { if (App.Config.Get("fast", "LARP_SUN_TILE_PACK") == "0") App.Config.Set("fast", "LARP_SUN_TILE_PACK", "1"); App.Put("potato", "sun_tiles_601", "1"); }
         foreach (var kv in App.Config.Items("fast").Concat(App.Config.Items(mode)))
             if (Regex.IsMatch(kv.Key, "^(LARP|MIMALLOC)_")) { if (kv.Value == "") env.Remove(kv.Key); else env[kv.Key] = kv.Value; }
         env.Remove("LARP_ANR");
@@ -95,22 +298,26 @@ class Runner
         return env;
     }
 
-    public void Start(string mode, bool backup)
+    public void Start(string mode, bool backup, Action<double, string> onNativeProgress = null)
     {
         Mode = mode; Directory.CreateDirectory(App.DataDir); Directory.CreateDirectory(App.CacheDir(mode)); Directory.CreateDirectory(App.LogsDir);
-        Shaders.Seed(mode); if (backup) Saves.Backup(Saves.Keep);
+        if (Hardware.Moved() && Hardware.Best() != null) { Hardware.Automatic(Hardware.Best()); mode = App.Mode; Mode = mode; }
+        bool isNative = App.NativeMode && App.Trial == null;
+        if (isNative) { EnsureNativePack(mode, false, onNativeProgress); EnsureNativeProgram(); } else Shaders.Seed(mode);
+        if (backup) Saves.Backup(Saves.Keep);
         foreach (var f in Directory.GetFiles(App.LogsDir, "play-*.log").OrderByDescending(f => Path.GetFileName(f)).Skip(14).ToArray()) try { File.Delete(f); } catch { }
         LogPath = Path.Combine(App.LogsDir, "play-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + mode + ".log");
         Live = new LogReader(LogPath); Began = DateTime.UtcNow; File.Delete(AgainFile);
-        App.Log("start mode=" + mode + " budget=" + App.Get("fast", "stream_budget", "auto"));
+        App.Log("start engine=" + (isNative ? "native" : "classic") + " mode=" + mode + " budget=" + App.Get("fast", "stream_budget", "auto"));
         bool slow = App.Get("game", "screen_60hz", "0") == "1" && Native.Refresh(60);
-        IntPtr h = Native.Start(App.EngineExe(mode), Command(mode), App.RunDir(mode), Options(mode), LogPath, out ProcessId);
+        string launchExe = isNative ? NativeGameExe : App.EngineExe(mode);
+        IntPtr h = Native.Start(launchExe, Command(mode), App.RunDir(mode), Options(mode), LogPath, out ProcessId);
         new Thread(() =>
         {
             try { SmartBoost.Begin(ProcessId); } catch (Exception x) { App.Log("smart boost: " + x.Message); }
             ExitCode = Native.Wait(h); SmartBoost.End(); var ran = DateTime.UtcNow - Began; if (slow) Native.Refresh(0);
             App.Log("ended code=0x" + ExitCode.ToString("X8") + " after " + (int)ran.TotalSeconds + " s");
-            Live.Update(); if (Live.Samples.Count(s => s.Playing) > 10 && Live.ShadersLeft < 20) Shaders.Mark(mode);
+            Live.Update(); if (!isNative && Live.Samples.Count(s => s.Playing) > 10 && Live.ShadersLeft < 20) Shaders.Mark(mode);
             try { if (File.Exists(AgainFile)) { Again = true; File.Delete(AgainFile); App.Log("restart asked in the game's menu"); } } catch (IOException) { }
             string known = null, wrong = ExitCode == 0 || Killed || Again ? null : ran.TotalSeconds < 120
                 ? "The game closed while it was starting (code 0x" + ExitCode.ToString("X8") + ")." : "The game stopped by itself (code 0x" + ExitCode.ToString("X8") + "). Your last autosave is kept.";

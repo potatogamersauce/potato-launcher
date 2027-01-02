@@ -61,13 +61,71 @@ const DEFRAG_SCAN: &[u32] = include!("by_hash/defrag_scan.rs");
 
 const S_NOP: u32 = 0xBF80_0000;
 
-/// The rules of [`CODE`] for a program's GFX10 code as stored, on this host, in the table's
-/// order: a program may have several, each a stretch of its own.
+// Adapted from @frizzynero (nerofrizzy/Whiskey v0.1.1), sun tiles in 2f03a2df10503cef
+// and NEAT v0.2.0 (326e4a7) for 6298cb5bfeb38e94, ported via Tequila v1.0.0 (GPL-3.0-or-later).
+// Masks the low nibble before packing so bit 5 cannot carry and turn lit 16x16 sun tiles black.
+// `LARP_SUN_TILE_PACK=1` (or on/true/yes) opts in; default OFF to prevent 16x16 blocky interior light tiles.
+const SUN_TILE_PACK: &[Code] = &[
+    Code {
+        len: 7424,
+        fnv: 0x7c6d_ae8c_1b0c_607b,
+        from: 0x1330,
+        to: 0x1334,
+        words: &[0x8709_8F14], // s_and_b32 s9, s20, 15
+        every_host: true,
+    },
+    Code {
+        len: 7424,
+        fnv: 0x7c6d_ae8c_1b0c_607b,
+        from: 0x1354,
+        to: 0x1358,
+        words: &[0x98AE_0809], // s_lshl4_add_u32 s46, s9, s8
+        every_host: true,
+    },
+    Code {
+        len: 5376,
+        fnv: 0xef59_5edc_73bc_edba,
+        from: 0x0c6c,
+        to: 0x0c70,
+        words: &[0x870B_8F10], // s_and_b32 s11, s16, 15
+        every_host: true,
+    },
+    Code {
+        len: 5376,
+        fnv: 0xef59_5edc_73bc_edba,
+        from: 0x0ca4,
+        to: 0x0ca8,
+        words: &[0x98AC_0A0B], // s_lshl4_add_u32 s44, s11, s10
+        every_host: true,
+    },
+];
+
+fn sun_tile_pack() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| sun_tile_requested(std::env::var("LARP_SUN_TILE_PACK").ok().as_deref()))
+}
+
+fn sun_tile_requested(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
+/// The rules of [`CODE`] (and [`SUN_TILE_PACK`]) for a program's GFX10 code as stored, on this
+/// host, in the table's order: a program may have several, each a stretch of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
-    let (len, fnv) = (code.len(), code_key(code));
+    code_rules_with(code.len(), code_key(code), sun_tile_pack)
+}
+
+fn code_rules_with(
+    len: usize,
+    fnv: u64,
+    sun_pack: impl Fn() -> bool,
+) -> impl Iterator<Item = &'static Code> {
+    let matches = move |r: &&Code| r.len == len && r.fnv == fnv;
+    let sun = SUN_TILE_PACK.iter().filter(move |r| matches(r) && sun_pack());
     CODE.iter()
+        .filter(matches)
+        .chain(sun)
         .filter(|r| r.every_host || super::host_uses_wave32())
-        .filter(move |r| r.len == len && r.fnv == fnv)
 }
 
 /// `code` (a program's GFX10 code as stored) with what [`CODE`] replaces in that program on
@@ -1216,5 +1274,27 @@ mod tiled_shadow_tests {
         for h in SHADOWS {
             assert!(stripped_gone_of(h), "{h:#018x}");
         }
+    }
+
+    #[test]
+    fn sun_tile_pack_defaults_off_and_matches_both_programs() {
+        for v in [None, Some(""), Some("0"), Some("off"), Some("FALSE"), Some("no")] {
+            assert!(!super::sun_tile_requested(v), "{v:?}");
+        }
+        for v in [Some("1"), Some("on"), Some("TRUE"), Some("yes")] {
+            assert!(super::sun_tile_requested(v), "{v:?}");
+        }
+        let hbo: Vec<_> = super::code_rules_with(7424, 0x7c6d_ae8c_1b0c_607b, || true).collect();
+        assert_eq!(hbo.len(), 2);
+        assert_eq!(hbo[0].from, 0x1330);
+        assert_eq!(hbo[0].words, &[0x8709_8F14]);
+        assert_eq!(hbo[1].from, 0x1354);
+        assert_eq!(hbo[1].words, &[0x98AE_0809]);
+        let std_p: Vec<_> = super::code_rules_with(5376, 0xef59_5edc_73bc_edba, || true).collect();
+        assert_eq!(std_p.len(), 2);
+        assert_eq!(std_p[0].from, 0x0c6c);
+        assert_eq!(std_p[1].from, 0x0ca4);
+        assert_eq!(super::code_rules_with(7424, 0x7c6d_ae8c_1b0c_607b, || false).count(), 0);
+        assert_eq!(super::code_rules_with(5376, 0xef59_5edc_73bc_edba, || false).count(), 0);
     }
 }

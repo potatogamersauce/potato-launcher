@@ -483,6 +483,40 @@ pub(crate) static TWINS: [std::sync::atomic::AtomicU64; 4] =
 pub(crate) static PLANES: [std::sync::atomic::AtomicU64; 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
+/// Whether deferred depth-twin creation is active (`LARP_DEFER_DEPTH_TWINS`,
+/// default **OFF** to match AMER v7.0.1 for cross-GPU/driver safety; set
+/// `1`/`on`/`true`/`yes` to opt in).
+fn parse_defer_depth_twins(raw: Option<&str>) -> bool {
+    raw.map(str::trim).is_some_and(|v| {
+        ["1", "on", "true", "yes"].iter().any(|on| v.eq_ignore_ascii_case(on))
+    })
+}
+
+fn defer_depth_twins_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = parse_defer_depth_twins(std::env::var("LARP_DEFER_DEPTH_TWINS").ok().as_deref());
+        tracing::info!(on, "resource: deferred depth-twin creation (LARP_DEFER_DEPTH_TWINS)");
+        on
+    })
+}
+
+/// Whether `this` is a depth+UAV texture whose colour twin has not been
+/// materialized yet and can safely stay deferred until its first UAV barrier
+/// (or draw-time bind). Textures created directly in a UAV layout do not wait.
+pub(crate) fn twin_waits(this: This) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !defer_depth_twins_enabled() || this.is_null() {
+        return false;
+    }
+    let r = resource(this);
+    r.desc.dimension != BUFFER
+        && r.desc.flags & 6 == 6
+        && !r.host.twin_refused.load(Relaxed)
+        && r.host.twin.get().is_none()
+        && !crate::barriers::is_uav_layout(r.host.layout)
+}
+
 /// Lazily allocates (if not already created) and returns the colour twin for a
 /// depth texture with `ALLOW_UNORDERED_ACCESS` (`#2420`). Most title depth
 /// textures carry `ALLOW_UNORDERED_ACCESS` yet never bind a UAV or transition
@@ -505,23 +539,28 @@ pub(crate) fn ensure_twin(this: This) -> Option<std::sync::Arc<Twin>> {
     }
     // Ensure the host depth texture itself exists first.
     let (host, _) = hosted(this, true)?;
-    let _guard = r.host.make_lock.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(twin) = r.host.twin.get() {
-        return Some(twin.clone());
-    }
-    if r.host.twin_refused.load(Relaxed) {
-        return None;
-    }
-    match twin_texture(&r.desc, &host.texture) {
-        Some(twin) => {
-            let _ = r.host.twin.set(twin.clone());
-            Some(twin)
+    let created = {
+        let _guard = r.host.make_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(twin) = r.host.twin.get() {
+            return Some(twin.clone());
         }
-        None => {
-            r.host.twin_refused.store(true, Relaxed);
-            None
+        if r.host.twin_refused.load(Relaxed) {
+            return None;
         }
-    }
+        match twin_texture(&r.desc, &host.texture) {
+            Some(twin) => {
+                let _ = r.host.twin.set(twin.clone());
+                twin
+            }
+            None => {
+                r.host.twin_refused.store(true, Relaxed);
+                return None;
+            }
+        }
+    };
+    // Remake any UAV descriptor slots deferred waiting for this twin outside `make_lock`.
+    crate::descriptor::twin_made(this as usize);
+    Some(created)
 }
 
 /// The twin's texture, for the unordered access views of `this`.
@@ -4792,5 +4831,15 @@ mod resource_desc1_tests {
         mark_readback(out);
         assert!(resource(out).host.readback.load(std::sync::atomic::Ordering::Relaxed));
         assert_eq!(resource_release(out), 0);
+    }
+
+    #[test]
+    fn defer_depth_twins_defaults_off() {
+        for v in [None, Some(""), Some("0"), Some("off"), Some("FALSE"), Some("no")] {
+            assert!(!parse_defer_depth_twins(v), "{v:?}");
+        }
+        for v in [Some("1"), Some("on"), Some("TRUE"), Some("yes")] {
+            assert!(parse_defer_depth_twins(v), "{v:?}");
+        }
     }
 }

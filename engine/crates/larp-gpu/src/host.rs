@@ -3137,6 +3137,7 @@ pub(crate) fn frame_thread() {
     if let Some(start) = ON_FRAME_THREAD.get() {
         start();
     }
+    crate::corepolicy::hint_frame_thread();
 }
 
 /// Ends the run on a host GPU failure: what failed, the removal reason and
@@ -4024,7 +4025,7 @@ fn create() -> windows::core::Result<Host> {
         if !crate::xefg::on() && crate::slfg::backend_streamline() {
             crate::slfg::init();
         }
-        tracing::info!(build = build_name(), "LarpCity (github.com/larpcity/larp): larp build {}", build_name());
+        tracing::info!(build = build_name(), "Potato Classic: build {}", build_name());
         let native = !on_wine();
         // PIX can also launch this process with the GPU capturer already loaded.
         let pix = native
@@ -17323,7 +17324,14 @@ impl Meter {
         let mesh_largest = MESH_GROUPS[0].swap(0, Ordering::Relaxed);
         let mesh_groups = MESH_GROUPS[1].swap(0, Ordering::Relaxed) as f64 / frames;
         let [spent, full] = [0, 1].map(|i| BUDGET_SPENT[i].swap(0, Ordering::Relaxed));
-        tracing::debug!(
+        if full > 0 {
+            // Seen in the picture: squares, lamps or whole passes missing from a place on.
+            tracing::warn!(
+                "indirect budget: {full} runs of lists spent all of it, and what came after in them was left out \
+                 (the largest mesh group count asked for {mesh_largest})"
+            );
+        }
+        tracing::info!(
             "indirect mesh dispatches: the largest group count asked for {mesh_largest} (run: at most 65535), {mesh_groups:.0} groups asked per frame \
              by records clamped for their own draw (alone or replayed); the most of a list's indirect budget one run spent {:.2}%, \
              {full} runs spent all of it (their later records ran empty)",
@@ -17331,7 +17339,7 @@ impl Meter {
         );
         {
             let n = CLAMP_NOTES.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / frames);
-            tracing::debug!(
+            tracing::info!(
                 "indirect records the clamp bounded per frame: for their own execution {:.1}, the counts of {:.2} of them \
                  changed (bounds or budget)",
                 n[1],
@@ -17469,6 +17477,7 @@ impl Meter {
         let card = crate::shadow::card_stats();
         crate::drivercache::second();
         crate::background::second();
+        crate::corepolicy::sweep_second();
         #[cfg(feature = "diagnostics")]
         let slow = crate::watch::slow_asks();
         // Over the same frames as the counts above.
@@ -17655,14 +17664,14 @@ impl Meter {
     }
 }
 
-/// The release this executable was built as, for the window's caption and the log: what
-/// `LARP_BUILD` said when it was compiled (a release build sets it, as `v1.2.4-amd`), or
-/// "dev" for any other build.
+/// Which of the two ways to run the game this is, for the performance overlay.
+pub fn engine_name() -> &'static str {
+    "Classic"
+}
+
+/// The release name used for the window caption, overlay and log.
 pub fn build_name() -> &'static str {
-    match option_env!("LARP_BUILD") {
-        Some(name) if !name.trim().is_empty() => name.trim(),
-        _ => "dev",
-    }
+    larp_core::build_name()
 }
 
 #[cfg(test)]
@@ -19965,6 +19974,13 @@ impl Host {
                     present_ahead(flown, air, called.elapsed());
                 }
             }
+            crate::menucap::after_present();
+            {
+                static LAST_DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let total = crate::draw::drawn();
+                let prev = LAST_DRAWS.swap(total, Ordering::Relaxed);
+                crate::cardawake::frame(total.saturating_sub(prev));
+            }
             p.meter.frame(p.hwnd);
             #[cfg(feature = "diagnostics")]
             return Some(probe.is_some_and(|b| crate::capture::black(&b)));
@@ -20454,6 +20470,31 @@ impl Host {
             [m.Budget, m.CurrentUsage, m.AvailableForReservation, m.CurrentReservation]
         };
         Some([all(&own), all(&shared)])
+    }
+
+    /// Local (dedicated card) video memory info for this process, in bytes:
+    /// `[Budget, CurrentUsage, AvailableForReservation, CurrentReservation]`.
+    /// Ported from AMER v7.0.0 (GPL-3.0-or-later, Moriz Brasco).
+    pub(crate) fn local_video_memory_info(&self) -> Option<[u64; 4]> {
+        let adapter = self.adapter.as_ref()?;
+        let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+        // SAFETY: plain query that fills our structure for node 0 local memory.
+        unsafe {
+            adapter
+                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut own)
+                .ok()?;
+        }
+        Some([own.Budget, own.CurrentUsage, own.AvailableForReservation, own.CurrentReservation])
+    }
+
+    /// Advises WDDM to reserve `bytes` of local (card) video memory for this
+    /// process so background apps or DWM cannot shrink its VRAM budget below
+    /// what the title needs. Returns `None` if no DXGI 1.4 adapter is present.
+    /// Ported from AMER v7.0.0 (GPL-3.0-or-later, Moriz Brasco).
+    pub(crate) fn set_video_memory_reservation(&self, bytes: u64) -> Option<windows::core::Result<()>> {
+        let adapter = self.adapter.as_ref()?;
+        // SAFETY: node 0 local segment reservation is a process-scoped WDDM hint.
+        Some(unsafe { adapter.SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, bytes) })
     }
 
     /// Logs [`Self::video_memory_groups`], with `when` it is said.

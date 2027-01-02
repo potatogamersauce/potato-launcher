@@ -1405,6 +1405,9 @@ pub struct Hooks {
     /// frame generation draw things twice and break up what the camera
     /// follows. Made nops of its length: the way of a slow turn.
     pub turn_limit: Option<Load>,
+    /// The jump past where the console's profile limits the layers the sun's shadows have (to three of the four that the hour and the
+    /// weather ask for): always taken, they have all of them. (Darner / Aura 2.0.0, GPL-3.0-or-later.)
+    pub sun_shadow_layers: Option<Load>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
     /// the transient pool's allocator for it: the deferred uploads
@@ -2182,6 +2185,7 @@ const HOOKS: &[Hooks] = &[Hooks {
     }),
     // ja +326h becomes nops.
     turn_limit: Some(Load { rva: 0x87_52D4, old: &[0x0F, 0x87, 0x26, 0x03, 0, 0], new: &[0x90; 6] }),
+    sun_shadow_layers: Some(Load { rva: 0x98_0666, old: &[0x75, 0x1E], new: &[0xEB, 0x1E] }),
     population: Some(Population {
         // sub rsp, 48h; vmovaps [rsp+30h], xmm7.
         ped_desired_scale: Function {

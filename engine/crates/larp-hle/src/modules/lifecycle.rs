@@ -348,6 +348,12 @@ fn detach_ime(hwnd: HWND) {
     }
 }
 
+/// `LARP_CLOSE_ENDS=0`: a WM_CLOSE goes to the title, as before.
+fn close_ends() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_CLOSE_ENDS").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+}
+
 extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
@@ -358,6 +364,12 @@ extern "system" fn window_proc(
     // console title never sees one, nor a WM_CLOSE from it.
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize {
         end_title("window closed", Box::new(|| {}));
+        return 0;
+    }
+    // A close asked for from outside (Task Manager, the launcher, Windows going down) comes as the message itself. It
+    // destroyed the window and the game went on in a new one, until it was ended by force and nothing was saved.
+    if message == wm::WM_CLOSE && close_ends() {
+        end_title("asked to close", Box::new(|| {}));
         return 0;
     }
     // Alt or F10 puts a window into menu mode: the system runs a modal menu

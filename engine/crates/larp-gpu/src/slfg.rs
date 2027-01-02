@@ -91,30 +91,74 @@ fn asks_ngx(value: Option<&std::ffi::OsStr>) -> bool {
     matches!(larp_core::switch::word_in("LARP_FG_BACKEND", value, &backends), Some("ngx"))
 }
 
+/// Whether `LARP_FRAME_GENERATION` explicitly turns frame generation off
+/// (so Streamline does not wrap `PresentQueue` when FG is off).
+fn generation_explicitly_off(raw: Option<&str>) -> bool {
+    let Some(t) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    matches!(
+        t.to_ascii_lowercase().as_str(),
+        "off" | "0" | "false" | "no" | "none"
+    )
+}
+
+/// Pure decision logic for [`backend_streamline`]: Streamline is skipped when
+/// a non-DLSS generator is active, `LARP_FG_BACKEND=ngx` was requested, or
+/// `LARP_FRAME_GENERATION` is explicitly turned off.
+fn resolve_backend_streamline(
+    gen_env: Option<&str>,
+    raw_backend: Option<&std::ffi::OsStr>,
+    fg_env: Option<&str>,
+    preferred: bool,
+) -> bool {
+    if generator_excludes_streamline(gen_env) {
+        return false;
+    }
+    if asks_ngx(raw_backend) {
+        return false;
+    }
+    if generation_explicitly_off(fg_env) {
+        return false;
+    }
+    if asks_streamline(raw_backend) {
+        return true;
+    }
+    preferred
+}
+
 /// Whether DLSS frame generation goes through Streamline: only with
 /// `LARP_FG_BACKEND=streamline` (or `sl`), or when `larp run` picked it for
 /// MFG Unlocker ([`prefer`]), and NEVER when a non-DLSS generator (`mvfg`,
-/// `fsr`, `ditto`, `xess`) or explicit `LARP_FG_BACKEND=ngx` was requested.
+/// `fsr`, `ditto`, `xess`), explicit `LARP_FG_BACKEND=ngx`, or
+/// `LARP_FRAME_GENERATION=off` was requested.
 pub fn backend_streamline() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let gen_env = std::env::var("LARP_FRAME_GENERATOR").ok();
+        let raw_backend = std::env::var_os("LARP_FG_BACKEND");
+        let fg_env = std::env::var("LARP_FRAME_GENERATION").ok();
+        let preferred = PREFERRED.load(Acquire);
+        let on = resolve_backend_streamline(
+            gen_env.as_deref(),
+            raw_backend.as_deref(),
+            fg_env.as_deref(),
+            preferred,
+        );
         if generator_excludes_streamline(gen_env.as_deref()) {
             tracing::info!(
                 generator = gen_env.as_deref().unwrap_or(""),
                 "frame generation: Streamline skipped because LARP_FRAME_GENERATOR uses larp's own backend"
             );
-            return false;
-        }
-        let raw_backend = std::env::var_os("LARP_FG_BACKEND");
-        if asks_ngx(raw_backend.as_deref()) {
-            return false;
-        }
-        let on = asks_streamline(raw_backend.as_deref());
-        if on {
+        } else if generation_explicitly_off(fg_env.as_deref()) {
+            tracing::info!(
+                frame_generation = fg_env.as_deref().unwrap_or(""),
+                "frame generation: Streamline skipped because LARP_FRAME_GENERATION is off"
+            );
+        } else if on && asks_streamline(raw_backend.as_deref()) {
             tracing::info!("frame generation: Streamline backend asked for (LARP_FG_BACKEND=streamline)");
         }
-        on || PREFERRED.load(Acquire)
+        on
     })
 }
 
@@ -1249,5 +1293,19 @@ mod tests {
         assert!(!is_wine_rsync_mfg_noise(
             "sl.dlss_g: DLSS Frame Generation present failed"
         ));
+    }
+
+    #[test]
+    fn resolve_backend_streamline_skips_proxy_when_generation_off() {
+        let sl = Some(std::ffi::OsStr::new("streamline"));
+        let ngx = Some(std::ffi::OsStr::new("ngx"));
+        assert!(!resolve_backend_streamline(None, sl, Some("off"), false));
+        assert!(!resolve_backend_streamline(None, sl, Some("0"), true));
+        assert!(resolve_backend_streamline(None, sl, Some("2x"), false));
+        assert!(resolve_backend_streamline(None, sl, None, false));
+        assert!(resolve_backend_streamline(None, None, Some("2x"), true));
+        assert!(!resolve_backend_streamline(Some("xess"), sl, Some("2x"), true));
+        assert!(!resolve_backend_streamline(Some("mvfg"), sl, Some("3x"), true));
+        assert!(!resolve_backend_streamline(None, ngx, Some("2x"), true));
     }
 }

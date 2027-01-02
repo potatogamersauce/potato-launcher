@@ -4191,7 +4191,11 @@ fn record_jobs(
     // pre-build UAV barrier.
     let mut before = Vec::with_capacity(2);
     if !rehydrate {
-        before.push(uav_barrier());
+        if crate::barriers::pre_rt_build_narrow() {
+            crate::barriers::wait_before_rt_build(l);
+        } else {
+            before.push(uav_barrier());
+        }
     }
     if let Some(p) = &post {
         before.push(transition(&p.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));

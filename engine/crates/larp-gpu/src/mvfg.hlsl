@@ -41,6 +41,7 @@ cbuffer Constants : register(b0)
 #define F_MVFLIP 256u  // the title's vectors point the other way
 #define F_NOPIN 512u
 #define F_NONONE 1024u
+#define F_NOGHOST 2048u
 #define F_NOFRINGE 0x80000000u
 
 Texture2D<float4> frameA : register(t0);
@@ -500,6 +501,20 @@ bool near_edge(bool inA_, int2 q, float zP)
     const float wNone = inA != inB ? (inA ? 1.0 : 0.0) : 1.0 - t;
     const float wA = (shA + shB) > 0.0 ? shA / (shA + shB) : wNone;
     float4 o = cA * wA + cB * (1.0 - wA);
+    // High-disagreement anti-ghosting snap: prevents 50/50 double-image ghosting
+    // across 2x-6x generated frames (cars, signs, poles, people) when warped A
+    // and B disagree sharply along moving edges or thin silhouettes.
+    if (visA && visB && (flags & F_NOGHOST) == 0u && length(m) > 1.5)
+    {
+        const float3 dwv_g = abs(cA.rgb - cB.rgb);
+        const float dw_g = max(dwv_g.r, max(dwv_g.g, dwv_g.b));
+        const float ghost_k = saturate((dw_g - 28.0) / 24.0);
+        if (ghost_k > 0.0)
+        {
+            const float4 snap = (t < 0.5 && softA >= 0.5) ? cA : cB;
+            o = lerp(o, snap, ghost_k);
+        }
+    }
     const float4 a0 = fetch(frameA, p), b0 = fetch(frameB, p);
     const float3 dd = abs(a0.rgb - b0.rgb);
     const float du = max(dd.r, max(dd.g, dd.b));

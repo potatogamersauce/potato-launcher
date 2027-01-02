@@ -20,6 +20,7 @@
 
 mod font;
 mod painted;
+mod png;
 pub mod panels;
 mod panels_paint;
 pub mod pen;
@@ -274,12 +275,20 @@ pub fn in_middle((x, y): (f32, f32), size: (f32, f32)) -> Option<(f32, f32)> {
     Some((across(x, w, size.0, fx)?, across(y, h, size.1, fy)?))
 }
 
+/// Saved shaders load by the hundred a second. The caller counts one as saved also when only its
+/// entry is there and the driver compiles it anew, which takes minutes: no "this is quick" then.
+fn too_slow_for_saved(made: u64, seconds: u64) -> bool {
+    seconds >= 15 && made / seconds < 60
+}
+
 /// The card while shaders are loaded or made: `made` of `of` are ready, taken from the ones
 /// saved before (`saved`) or made for the first time.
 /// `start`: the game shows nothing yet and waits for them, so the whole start screen is shown.
 pub(crate) fn show_loading(made: u64, of: u64, saved: bool, start: bool) {
     static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let tip = BEGAN.get_or_init(std::time::Instant::now).elapsed().as_secs() as usize / 9;
+    let waited = BEGAN.get_or_init(std::time::Instant::now).elapsed().as_secs();
+    let tip = waited as usize / 9;
+    let saved = saved && !too_slow_for_saved(made, waited);
     let painter = painted_ahead(move |w, h| {
         // A narrow window gets the small card.
         Some(if start && w >= h { panels_paint::welcome(made, of, saved, tip, h) } else { panels_paint::loading(made, of, saved, h) })
@@ -294,6 +303,16 @@ pub fn show_note(title: &str, hint: &str) {
     put_content(Place::Top, Content::Painted(painter));
 }
 
+/// An unlocked trophy popup at the top with the embedded 3D cup icon and points pill.
+/// `picture`: the trophy's own, a PNG file in the player's folder; the cup where there is none.
+pub fn show_trophy(heading: &str, name: &str, about: &str, worth: &str, unit: &str, rich: bool, picture: Option<std::path::PathBuf>) {
+    let (heading, name, about, worth, unit) =
+        (heading.to_owned(), name.to_owned(), about.to_owned(), worth.to_owned(), unit.to_owned());
+    let icon = picture.and_then(|file| std::fs::read(file).ok()).and_then(|bytes| png::rgba(&bytes));
+    let painter = painted_ahead(move |_, h| Some(panels_paint::trophy(&heading, &name, &about, &worth, &unit, rich, icon.as_ref(), h)));
+    put_content(Place::Top, Content::Painted(painter));
+}
+
 /// Shows in the corner, from the next present on, the picture `painter` paints.
 pub(crate) fn show_painted_in_corner(painter: Painter) {
     put_content(Place::Corner, Content::Painted(painter));
@@ -305,7 +324,7 @@ pub(crate) fn hide_corner() {
 }
 
 /// Shows no panel at the top from the next present on.
-pub(crate) fn hide_top() {
+pub fn hide_top() {
     take_away(Place::Top);
 }
 
@@ -1206,6 +1225,13 @@ mod tests {
 
     fn columns(row: &Row) -> Vec<u16> {
         row.spans.iter().map(|s| s.column).collect()
+    }
+
+    #[test]
+    fn slow_shaders_are_not_called_quick() {
+        assert!(!super::too_slow_for_saved(0, 5), "too early to tell");
+        assert!(!super::too_slow_for_saved(9000, 20));
+        assert!(super::too_slow_for_saved(600, 20));
     }
 
     #[test]

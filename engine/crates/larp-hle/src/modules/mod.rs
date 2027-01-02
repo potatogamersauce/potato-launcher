@@ -8,6 +8,7 @@
 //! `file` (package paths), `thread` (TLS callbacks for title threads),
 //! `xaudio2`, `xstore` stubs.
 
+pub mod achievements;
 pub mod apu;
 pub mod audio;
 pub mod bink;

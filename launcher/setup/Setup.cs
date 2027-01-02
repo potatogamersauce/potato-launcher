@@ -20,12 +20,12 @@ using System.Windows.Media.Imaging;
 [assembly: AssemblyProduct("Potato")]
 [assembly: AssemblyCompany("Alyong")]
 [assembly: AssemblyDescription("Installs Potato, an Xbox Series compatibility launcher")]
-[assembly: AssemblyFileVersion("5.0.10.0")]
-[assembly: AssemblyVersion("5.0.10.0")]
+[assembly: AssemblyFileVersion("6.0.1.0")]
+[assembly: AssemblyVersion("6.0.1.0")]
 
 static class Setup
 {
-    const string Version = "5.0.10", GameFile = "game_scarlett_master.exe", ListFile = "installed-files.txt", Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Potato";
+    const string Version = "6.0.1", GameFile = "game_scarlett_master.exe", ListFile = "installed-files.txt", Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Potato";
     /// The player's own files: an update leaves them as they are.
     static readonly string[] own = { "potato.ini", "controls.ini" };
     static Stream Res(string n) { return Assembly.GetExecutingAssembly().GetManifestResourceStream(n); }
@@ -61,7 +61,7 @@ static class Setup
     public static void Install(string to, string game, bool links, Action<double> at)
     {
         string no = Against(to); if (no != null) throw new InvalidOperationException(no); to = Path.GetFullPath(to).TrimEnd('\\');
-        if (Process.GetProcessesByName("Potato").Concat(Process.GetProcessesByName("larp")).Any(p => { try { return p.MainModule.FileName.StartsWith(to + "\\", StringComparison.OrdinalIgnoreCase); } catch { return false; } })) throw new InvalidOperationException("Potato is running from that folder. Close it first.");
+        if (Process.GetProcessesByName("Potato").Concat(Process.GetProcessesByName("larp")).Concat(Process.GetProcessesByName("PotatoNative")).Any(p => { try { return p.MainModule.FileName.StartsWith(to + "\\", StringComparison.OrdinalIgnoreCase); } catch { return false; } })) throw new InvalidOperationException("Potato is running from that folder. Close it first.");
         Directory.CreateDirectory(to); string list = Path.Combine(to, ListFile); var before = File.Exists(list) ? File.ReadAllLines(list) : new string[0]; var now = new List<string>();
         using (var s = Res("files.zip")) using (var z = new ZipArchive(s))
         {
@@ -78,6 +78,14 @@ static class Setup
         }
         foreach (var old in before.Except(now, StringComparer.OrdinalIgnoreCase)) Remove(to, old); // files of an earlier version that are gone
         File.WriteAllLines(list, now);
+        try
+        {
+            string fast = Path.Combine(to, "engines", "fast"), bin = Path.Combine(to, "bin");
+            if (File.Exists(Path.Combine(fast, "larp.exe")) && !Directory.Exists(bin))
+                using (var jp = Process.Start(new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + bin + "\" \"" + fast + "\"") { CreateNoWindow = true, UseShellExecute = false }))
+                    if (jp != null) jp.WaitForExit(5000);
+        }
+        catch { }
         if (HasGame(game)) { string ini = Path.Combine(to, "potato.ini"); var l = File.ReadAllLines(ini).ToList(); int i = l.FindIndex(x => x.StartsWith("game_folder")); if (i >= 0) { l[i] = "game_folder = " + Path.GetFullPath(game); File.WriteAllLines(ini, l); } }
         if (links) { Link(to, Environment.SpecialFolder.DesktopDirectory); Link(to, Environment.SpecialFolder.Programs); }
         using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Key))
@@ -122,7 +130,7 @@ static class Setup
             var p = Process.Start(new ProcessStartInfo(copy, (silent ? "--silent " : "") + (cache ? "--cache " : "") + "\"--root=" + root + "\"") { UseShellExecute = false }); return 0;
         }
         root = Path.GetFullPath(root).TrimEnd('\\'); string list = Path.Combine(root, ListFile); if (!File.Exists(list)) throw new FileNotFoundException(ListFile + " is missing. Nothing was removed.");
-        if (Process.GetProcessesByName("Potato").Concat(Process.GetProcessesByName("larp")).Any(p => { try { return p.MainModule.FileName.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase); } catch { return false; } })) throw new InvalidOperationException("Potato is still running. Close it, then try again.");
+        if (Process.GetProcessesByName("Potato").Concat(Process.GetProcessesByName("larp")).Concat(Process.GetProcessesByName("PotatoNative")).Any(p => { try { return p.MainModule.FileName.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase); } catch { return false; } })) throw new InvalidOperationException("Potato is still running. Close it, then try again.");
         var names = File.ReadAllLines(list); Thread.Sleep(700); // the first program has to be gone
         foreach (var n in names.Where(n => !own.Contains(n))) for (int t = 0; ; t++) try { Remove(root, n); break; } catch (Exception) { if (t > 8) throw; Thread.Sleep(400); }
         string c = Path.Combine(root, "cache"); if (cache && Directory.Exists(c) && (File.GetAttributes(c) & FileAttributes.ReparsePoint) == 0) Directory.Delete(c, true);
@@ -142,7 +150,7 @@ static class Setup
             Resources = (ResourceDictionary)XamlReader.Load(Res("theme.xaml")); Title = "Potato Setup"; Width = 720; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize; WindowStartupLocation = WindowStartupLocation.CenterScreen; Background = (Brush)Resources["Soil"];
             var icon = new BitmapImage(); icon.BeginInit(); icon.StreamSource = Res("potato.png"); icon.CacheOption = BitmapCacheOption.OnLoad; icon.EndInit(); Icon = icon;
             var art = new BitmapImage(); art.BeginInit(); art.StreamSource = Res("dusk.jpg"); art.CacheOption = BitmapCacheOption.OnLoad; art.EndInit();
-            var all = new StackPanel(); Content = all; all.Children.Add(new Border { Height = 170, Background = new ImageBrush(art) { Stretch = Stretch.UniformToFill } }); var p = new StackPanel { Margin = new Thickness(34, 24, 34, 30) }; all.Children.Add(p);
+            var all = new StackPanel(); Content = all; all.Children.Add(new Border { Height = 170, Background = new ImageBrush(art) { Stretch = Stretch.UniformToFill, AlignmentY = AlignmentY.Top } }); var p = new StackPanel { Margin = new Thickness(34, 24, 34, 30) }; all.Children.Add(p);
             title.Text = "Install Potato " + Version; title.Style = (Style)Resources["H1"]; p.Children.Add(title); note.Style = (Style)Resources["Note"]; note.TextWrapping = TextWrapping.Wrap; note.Margin = new Thickness(0, 6, 0, 18); p.Children.Add(note); p.Children.Add(form);
             note.Text = "A launcher and engine for playing your own copy of an Xbox Series game on a PC. It needs a card with mesh shaders and up to 20 GB of room for prepared shaders and textures. The game itself is not included.";
             string was = null; using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Key)) was = k == null ? null : k.GetValue("InstallLocation") as string; to.Text = was != null && File.Exists(Path.Combine(was, "Potato.exe")) ? was : Suggested();

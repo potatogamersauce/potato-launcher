@@ -45,12 +45,33 @@ const CHECKS: &[(usize, &[u8])] = &[
 pub const WIDTH: f32 = 90.0;
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
-static FOOT: AtomicU32 = AtomicU32::new(WIDTH.to_bits());
-static VEHICLE: AtomicU32 = AtomicU32::new(WIDTH.to_bits());
+/// The width of each view, 0: as [`BOTH`].
+static FOOT: AtomicU32 = AtomicU32::new(0);
+static VEHICLE: AtomicU32 = AtomicU32::new(0);
+/// The width of a view that has none of its own (`first_person_fov`).
+static BOTH: AtomicU32 = AtomicU32::new(WIDTH.to_bits());
 
 /// The two options' values (`crate::settings`).
-pub fn set(in_vehicle: bool, degrees: f32) {
-    (if in_vehicle { &VEHICLE } else { &FOOT }).store(degrees.to_bits(), Ordering::Relaxed);
+pub fn set(in_vehicle: bool, degrees: Option<f32>) {
+    (if in_vehicle { &VEHICLE } else { &FOOT }).store(degrees.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
+}
+
+/// The view from behind the player (`third_person_fov`), 0: the title's own lens stays.
+static BEHIND: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_behind(degrees: Option<f32>) {
+    BEHIND.store(degrees.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
+}
+
+pub fn set_both(degrees: Option<f32>) {
+    BOTH.store(degrees.unwrap_or(WIDTH).to_bits(), Ordering::Relaxed);
+}
+
+fn asked(in_vehicle: bool) -> f32 {
+    match f32::from_bits((if in_vehicle { &VEHICLE } else { &FOOT }).load(Ordering::Relaxed)) {
+        0.0 => f32::from_bits(BOTH.load(Ordering::Relaxed)),
+        own => own,
+    }
 }
 
 /// The title's lens (degrees up and down) for a view `across` degrees wide,
@@ -69,12 +90,12 @@ fn pointer(p: usize) -> bool {
     p > 0x1_0000 && p < 0x7FFF_FFFF_0000 && p % 8 == 0
 }
 
-/// The lens of the title's own play camera and whether it drives, when
-/// that camera alone is seen and the view is first person.
+/// The lens of the title's own play camera, whether it drives, and whether
+/// the view is through the player's eyes, when that camera alone is seen.
 ///
 /// # Safety
 /// `base` is the image [`install`] checked, on the title's camera thread.
-unsafe fn playing(base: usize) -> Option<(f32, bool)> {
+unsafe fn playing(base: usize) -> Option<(f32, bool, bool)> {
     // SAFETY: the title's own data in its checked image, read on the thread that writes it;
     // each object is told by its table before anything in it is read.
     unsafe {
@@ -93,7 +114,6 @@ unsafe fn playing(base: usize) -> Option<(f32, bool)> {
         let view = std::mem::transmute::<usize, extern "C" fn() -> usize>(base + VIEW_STATE)();
         if !pointer(view)
             || (view as *const usize).read_unaligned() != base + VIEW_VTABLE
-            || ((view + VIEW_MODE) as *const u32).read_unaligned() != 2
             || (director as *const usize).read_unaligned() != base + GAMEPLAY_VTABLE
             || ((director + 0x258) as *const u32).read_unaligned() != 1
             || ((director + 0x25E) as *const u8).read() != 0
@@ -102,12 +122,19 @@ unsafe fn playing(base: usize) -> Option<(f32, bool)> {
         {
             return None;
         }
-        Some((((director + 0x180 + FOV) as *const f32).read_unaligned(), class == IN_VEHICLE))
+        // (The title has two: 0 from behind the player, 2 through their eyes.)
+        let eyes = match ((view + VIEW_MODE) as *const u32).read_unaligned() {
+            0 => false,
+            2 => true,
+            _ => return None,
+        };
+        Some((((director + 0x180 + FOV) as *const f32).read_unaligned(), class == IN_VEHICLE, eyes))
     }
 }
 
 unsafe extern "C" fn before_publish(regs: *mut Regs) {
-    if !crate::firstperson::on() {
+    let behind = f32::from_bits(BEHIND.load(Ordering::Relaxed));
+    if behind == 0.0 && !crate::firstperson::on() {
         return;
     }
     let base = BASE.load(Ordering::Acquire);
@@ -118,8 +145,11 @@ unsafe extern "C" fn before_publish(regs: *mut Regs) {
         return;
     }
     // SAFETY: the checked image, on its camera thread.
-    let Some((own, in_vehicle)) = (unsafe { playing(base) }) else { return };
-    let across = f32::from_bits((if in_vehicle { &VEHICLE } else { &FOOT }).load(Ordering::Relaxed));
+    let Some((own, in_vehicle, eyes)) = (unsafe { playing(base) }) else { return };
+    if eyes && !crate::firstperson::on() {
+        return;
+    }
+    let across = if eyes { asked(in_vehicle) } else { behind };
     let lens = (r.rcx as usize + FOV) as *mut f32;
     // SAFETY: the lens on the caller's stack, which the check of `rcx` above told.
     unsafe {

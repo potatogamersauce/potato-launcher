@@ -73,6 +73,154 @@ static class KeyMap
     public static void Use(string path, bool second) { var f = IniFile.Load(path, false); foreach (var x in second ? Second : Standard) if (IsKey(x.Key)) f.Set("", x.Key, x.Value, true); f.Set("", "profile", second ? "custom" : "classic", true); f.Save(); }
     /// All keys back to the standard ones.
     public static void Reset(string path) { var f = IniFile.Load(path, false); foreach (var x in Standard) f.Set("", x.Key, x.Value, true); f.Set("", "profile", "classic", true); f.Save(); }
+    /// Imports `control.ini` (singular) into `controls.ini` if present and newer (or if `controls.ini` is missing).
+    public static bool SyncControlIni(string controlsPath)
+    {
+        try
+        {
+            string dir = Path.GetDirectoryName(controlsPath) ?? App.Root;
+            string[] candidates = { Path.Combine(dir, "control.ini"), Path.Combine(App.Root, "engines", "fast", "controls.ini"), Path.Combine(App.DataDir, "control.ini"), Path.Combine(App.TitleDir, "control.ini") };
+            foreach (var src in candidates)
+            {
+                if (!File.Exists(src)) continue;
+                if (!File.Exists(controlsPath) || File.GetLastWriteTimeUtc(src) > File.GetLastWriteTimeUtc(controlsPath))
+                {
+                    File.Copy(src, controlsPath, true);
+                    App.Log("synced " + src + " -> " + controlsPath);
+                    return true;
+                }
+            }
+        }
+        catch (Exception e) { App.Log("control.ini sync: " + e.Message); }
+        return false;
+    }
+}
+
+/// Deterministic hotkey conflict resolver: enabled mods take priority over engine/launcher shortcuts.
+/// Conflicting engine hotkeys are remapped to the first free function key, persisted in potato.ini [hotkeys],
+/// and restored automatically when the conflicting mod is disabled or removed.
+static class ModHotkeys
+{
+    public const string DefaultOverlay = "F9", DefaultMenu = "F10", DefaultNotice = "F11";
+    static readonly string[] Candidates = { "F8", "F12", "F6", "F5", "F4", "F3", "INSERT", "HOME" };
+    /// The keys a mod has where its own file leaves them to it.
+    static readonly Dictionary<string, string> Usual = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "Kerosene|menu_key", "F4" }, { "Kerosene|first_person_key", "F7" } };
+    /// What can be picked for a mod's key.
+    public static readonly string[] Picks = { "auto", "none", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "INSERT", "HOME", "END", "DELETE", "PAGE UP", "PAGE DOWN" };
+    /// One key in a mod's own settings file.
+    public class ModKey
+    {
+        public string Mod, File, Name, Value;
+        public string Label { get { string w = Regex.Replace(Name, @"_?(hot)?key$|^(hot)?key_?", "", RegexOptions.IgnoreCase).Replace('_', ' ').Trim(); return w == "" ? "Hotkey" : char.ToUpperInvariant(w[0]) + w.Substring(1); } }
+        /// The key it comes to, or null where only the mod knows.
+        public string Real { get { string u; if (Value.Equals("auto", StringComparison.OrdinalIgnoreCase)) return Usual.TryGetValue(Mod + "|" + Name, out u) ? u : null; return Value.Equals("none", StringComparison.OrdinalIgnoreCase) ? null : Value.ToUpperInvariant(); } }
+    }
+    static readonly Regex KeyLine = new Regex(@"^(\s*)((?:[A-Za-z]\w*_)?(?:hot)?key(?:_\w+)?|toggle|menu)(\s*[=:]\s*""?)([^"";#\r\n]*?)(""?\s*(?:[;#].*)?)$", RegexOptions.IgnoreCase);
+    static readonly Regex KeyValue = new Regex(@"^(auto|none|F(1[0-2]|[1-9])|INSERT|INS|HOME|END|DELETE|DEL|PGUP|PGDN|PAGE ?UP|PAGE ?DOWN|PAUSE|SCROLL LOCK|NUM ?\S)$", RegexOptions.IgnoreCase);
+    /// The mods' own files: beside them, and in the folder that has a mod's name. Files of a mod that is off are left out.
+    static IEnumerable<string[]> Files_(string dir)
+    {
+        Func<string, bool> ini = f => { string x = Path.GetExtension(f).ToLowerInvariant(); return (x == ".ini" || x == ".cfg" || x == ".toml") && new FileInfo(f).Length <= 256 * 1024; };
+        Func<string, bool> off = n => (File.Exists(Path.Combine(dir, n + ".asi.off")) || File.Exists(Path.Combine(dir, n + ".dll.off"))) && !File.Exists(Path.Combine(dir, n + ".asi")) && !File.Exists(Path.Combine(dir, n + ".dll"));
+        foreach (var f in Directory.GetFiles(dir).Where(ini)) { string n = Path.GetFileNameWithoutExtension(f); if (!off(n)) yield return new[] { n, f }; }
+        foreach (var d in Directory.GetDirectories(dir))
+        {
+            string n = Path.GetFileName(d); if (off(n)) continue;
+            foreach (var f in Directory.GetFiles(d).Where(ini)) { string x = Path.GetFileNameWithoutExtension(f).ToLowerInvariant(); if (x == "settings" || x == "config" || x == "keys" || x == "hotkeys" || x == n.ToLowerInvariant()) yield return new[] { n, f }; }
+        }
+    }
+    public static List<ModKey> Keys(string dir)
+    {
+        var all = new List<ModKey>(); if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return all;
+        try
+        {
+            foreach (var f in Files_(dir)) foreach (var line in File.ReadAllLines(f[1]))
+            {
+                var m = KeyLine.Match(line); if (!m.Success || !KeyValue.IsMatch(m.Groups[4].Value.Trim())) continue;
+                all.Add(new ModKey { Mod = f[0], File = f[1], Name = m.Groups[2].Value, Value = m.Groups[4].Value.Trim() });
+            }
+        }
+        catch (Exception e) { App.Log("mod hotkey scan: " + e.Message); }
+        return all;
+    }
+    /// Writes another key into the mod's own file; everything else in it stays as it is. The file as it was before the first change is kept beside it.
+    public static void Change(ModKey k, string value)
+    {
+        string text = File.ReadAllText(k.File); var bytes = File.ReadAllBytes(k.File); bool bom = bytes.Length > 2 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+        string nl = text.Contains("\r\n") ? "\r\n" : "\n"; var lines = text.Split(new[] { nl }, StringSplitOptions.None); bool done = false;
+        for (int i = 0; i < lines.Length && !done; i++)
+        {
+            var m = KeyLine.Match(lines[i]); if (!m.Success || !m.Groups[2].Value.Equals(k.Name, StringComparison.OrdinalIgnoreCase) || !KeyValue.IsMatch(m.Groups[4].Value.Trim())) continue;
+            lines[i] = m.Groups[1].Value + m.Groups[2].Value + m.Groups[3].Value + value + m.Groups[5].Value; done = true;
+        }
+        if (!done) throw new InvalidOperationException("The mod's file no longer has this key.");
+        string kept = k.File + ".before-potato"; if (!File.Exists(kept)) File.Copy(k.File, kept);
+        File.WriteAllText(k.File, string.Join(nl, lines), new System.Text.UTF8Encoding(bom)); k.Value = value;
+    }
+    public class Result { public string Overlay = DefaultOverlay, Menu = DefaultMenu, Notice = DefaultNotice; public List<string> Remapped = new List<string>(); }
+
+    /// The keys that mods have, and what Kerosene takes by itself when it has no file yet.
+    public static HashSet<string> ScanModKeys(string modsDir)
+    {
+        var all = Keys(modsDir); var used = new HashSet<string>(all.Select(k => k.Real).Where(x => x != null), StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(modsDir) && File.Exists(Path.Combine(modsDir, "Kerosene.asi")) && !all.Any(k => k.Mod.Equals("Kerosene", StringComparison.OrdinalIgnoreCase))) foreach (var x in Usual.Where(x => x.Key.StartsWith("Kerosene|"))) used.Add(x.Value);
+        return used;
+    }
+
+    public static Result ResolveKeys(HashSet<string> modKeys, string overlay = null, string menu = null)
+    {
+        var r = new Result();
+        var taken = new HashSet<string>(modKeys, StringComparer.OrdinalIgnoreCase);
+        Func<string, string, string> pick = (name, wanted) =>
+        {
+            if (!taken.Contains(wanted)) { taken.Add(wanted); return wanted; }
+            foreach (var alt in Candidates)
+            {
+                if (!taken.Contains(alt)) { taken.Add(alt); r.Remapped.Add(name + ":" + wanted + "->" + alt); return alt; }
+            }
+            return wanted;
+        };
+        r.Overlay = pick("overlay", overlay ?? DefaultOverlay);
+        r.Menu = pick("menu", menu ?? DefaultMenu);
+        r.Notice = pick("notice", DefaultNotice);
+        return r;
+    }
+
+    public static Result Resolve(string modsDir, IniFile config)
+    {
+        var r = ResolveKeys(ScanModKeys(modsDir), config == null ? null : config.Get("hotkeys", "overlay_wanted"), config == null ? null : config.Get("hotkeys", "menu_wanted")); // the player's own choice, unless a mod has that key
+        if (config != null)
+        {
+            config.Set("hotkeys", "overlay", r.Overlay == DefaultOverlay ? null : r.Overlay);
+            config.Set("hotkeys", "menu", r.Menu == DefaultMenu ? null : r.Menu);
+            config.Set("hotkeys", "notice", r.Notice == DefaultNotice ? null : r.Notice);
+            if (config.Path != null) config.Save();
+        }
+        if (r.Remapped.Count > 0) App.Log("hotkey conflict resolved (mod priority): " + string.Join(", ", r.Remapped));
+        return r;
+    }
+
+    public static int RunSelfTest()
+    {
+        int fail = 0;
+        var a = ResolveKeys(new HashSet<string>(new[] { "F9" }, StringComparer.OrdinalIgnoreCase));
+        if (a.Overlay == "F9" || a.Menu != "F10") { Console.Error.WriteLine("FAIL: F9 conflict should remap overlay only, got " + a.Overlay + "/" + a.Menu); fail++; }
+        var b = ResolveKeys(new HashSet<string>(new[] { "F9", "F10", "F8" }, StringComparer.OrdinalIgnoreCase));
+        if (b.Overlay == "F9" || b.Menu == "F10" || b.Overlay == b.Menu || b.Overlay == "F8" || b.Menu == "F8") { Console.Error.WriteLine("FAIL: multi-conflict remap invalid: " + b.Overlay + "/" + b.Menu); fail++; }
+        var c = ResolveKeys(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        if (c.Overlay != "F9" || c.Menu != "F10" || c.Notice != "F11") { Console.Error.WriteLine("FAIL: removing mod must restore defaults, got " + c.Overlay + "/" + c.Menu + "/" + c.Notice); fail++; }
+        var w = ResolveKeys(new HashSet<string>(StringComparer.OrdinalIgnoreCase), "F8", "INSERT"); if (w.Overlay != "F8" || w.Menu != "INSERT") { Console.Error.WriteLine("FAIL: the player's own keys are not kept: " + w.Overlay + "/" + w.Menu); fail++; }
+        string t = Path.Combine(Path.GetTempPath(), "potato-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(t, "Kerosene")); string ini = Path.Combine(t, "Kerosene", "settings.ini"); File.WriteAllText(ini, "# Hotkeys (menu_key, x):\nmenu_key=auto\nkeybind.1=F5|none|0\nclean_key=none ; off\n"); File.WriteAllText(Path.Combine(t, "Other.ini"), "[keys]\r\nreload_key = Insert\r\n");
+            var k = Keys(t); var at = k.FirstOrDefault(x => x.Name == "menu_key"); if (k.Count != 3 || at == null || at.Real != "F4" || !ScanModKeys(t).SetEquals(new[] { "F4", "INSERT" })) { Console.Error.WriteLine("FAIL: mods' keys are not found: " + string.Join(", ", k.Select(x => x.Mod + "." + x.Name + "=" + x.Value))); fail++; }
+            else { Change(at, "F10"); if (File.ReadAllText(ini) != "# Hotkeys (menu_key, x):\nmenu_key=F10\nkeybind.1=F5|none|0\nclean_key=none ; off\n" || ResolveKeys(ScanModKeys(t)).Menu == "F10") { Console.Error.WriteLine("FAIL: a mod's key is not changed cleanly"); fail++; } }
+        }
+        finally { try { Directory.Delete(t, true); } catch (IOException) { } }
+        Console.WriteLine(fail == 0 ? "PASS: ModHotkey conflict resolution self-test succeeded." : "FAIL: ModHotkey self-test failed (" + fail + ").");
+        return fail;
+    }
 }
 
 /// A line of the page: a switch, or a key that can be typed or pressed.

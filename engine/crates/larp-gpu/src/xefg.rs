@@ -243,9 +243,37 @@ pub fn on() -> bool {
 fn parse_ui_mode(raw: Option<&str>) -> u32 {
     match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("none" | "1") => UI_MODE_NONE,
-        Some("hudless" | "4") => UI_MODE_BACKBUFFER_HUDLESS,
-        _ => UI_MODE_AUTO,
+        Some("auto" | "0") => UI_MODE_AUTO,
+        _ => UI_MODE_BACKBUFFER_HUDLESS,
     }
+}
+
+fn frame_time_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !std::env::var("LARP_XEFG_FRAME_TIME")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
+}
+
+fn xefg_frame_ms_raw(last: &mut Option<std::time::Instant>, now: std::time::Instant) -> (f32, bool) {
+    let prev = last.replace(now);
+    let Some(t) = prev else {
+        return (16.67, false);
+    };
+    let raw = now.duration_since(t).as_secs_f32() * 1000.0;
+    (raw.clamp(4.0, 160.0), raw > 160.0)
+}
+
+#[cfg(test)]
+fn xefg_frame_ms(last: &mut Option<std::time::Instant>, now: std::time::Instant) -> f32 {
+    xefg_frame_ms_raw(last, now).0
+}
+
+/// Extracts the world forward vector from `from_world` (matching `dlssfg::View::axes()[2]`).
+fn camera_forward(from_world: [[f32; 4]; 4]) -> [f32; 3] {
+    [-from_world[0][2], -from_world[1][2], -from_world[2][2]]
 }
 
 fn configured_ui_mode() -> u32 {
@@ -425,6 +453,8 @@ struct Running {
     retire_fence: Option<ID3D12Fence>,
     retire_val: u64,
     retire_hudless: Vec<(u64, crate::hudless::HudlessCopy)>,
+    last_frame: Option<std::time::Instant>,
+    last_forward: Option<[f32; 3]>,
     meter: Meter,
 }
 
@@ -644,6 +674,8 @@ pub(crate) fn swap_chain(
         retire_fence,
         retire_val: 0,
         retire_hudless: Vec::new(),
+        last_frame: None,
+        last_forward: None,
         meter: Meter::new(),
     });
     SHOWN_EACH.store(0, Relaxed);
@@ -723,14 +755,23 @@ pub(crate) fn tag(
     };
     let rest = crate::dlssfg::XEFG_INPUT_STATE;
     let (view, projection) = input.camera.map_or((IDENTITY, IDENTITY), |(v, p)| (flat(v), flat(p)));
+    let cur_forward = input.camera.map(|(v, _)| camera_forward(v));
+    let turned = r
+        .last_forward
+        .zip(cur_forward)
+        .is_some_and(|(prev, cur)| crate::dlssfg::forward_turned_too_far(prev, cur));
     let scale = |v: f32| if v == 0.0 { 1.0 } else { v };
+    let (frame_render_time, stalled) = {
+        let (ms, stalled) = xefg_frame_ms_raw(&mut r.last_frame, std::time::Instant::now());
+        (if frame_time_enabled() { ms } else { 0.0 }, stalled)
+    };
     let constants = FrameConstants {
         view,
         projection,
         jitter: input.jitter,
         motion_scale: [scale(input.vectors_scale[0]), scale(input.vectors_scale[1])],
-        reset_history: u32::from(input.reset || !r.enabled),
-        frame_render_time: 0.0,
+        reset_history: u32::from(input.reset || !r.enabled || turned || stalled),
+        frame_render_time,
     };
     let raw = list.as_raw();
     // Order graphics-queue reads of `input.depth` / `input.vectors` behind compute-queue writes,
@@ -766,6 +807,7 @@ pub(crate) fn tag(
         return Some(([input.depth, input.vectors], input.lease));
     }
     r.tagged = true;
+    r.last_forward = cur_forward;
     set_enabled(api, r, true);
     Some(([input.depth, input.vectors], input.lease))
 }
@@ -810,6 +852,7 @@ fn set_enabled(api: &Api, r: &mut Running, on: bool) {
         r.enabled = on;
         if !on {
             r.meter.pauses += 1;
+            r.last_forward = None;
             SHOWN_EACH.store(0, Relaxed);
         }
     }
@@ -1124,13 +1167,49 @@ mod tests {
 
     #[test]
     fn parses_xefg_ui_mode_opt_in() {
-        assert_eq!(parse_ui_mode(None), UI_MODE_AUTO);
-        assert_eq!(parse_ui_mode(Some("")), UI_MODE_AUTO);
+        assert_eq!(parse_ui_mode(None), UI_MODE_BACKBUFFER_HUDLESS);
+        assert_eq!(parse_ui_mode(Some("")), UI_MODE_BACKBUFFER_HUDLESS);
         assert_eq!(parse_ui_mode(Some("auto")), UI_MODE_AUTO);
         assert_eq!(parse_ui_mode(Some("hudless")), UI_MODE_BACKBUFFER_HUDLESS);
         assert_eq!(parse_ui_mode(Some("none")), UI_MODE_NONE);
         assert_eq!(parse_ui_mode(Some(" NONE ")), UI_MODE_NONE);
         assert_eq!(parse_ui_mode(Some("1")), UI_MODE_NONE);
+        let mut last = None;
+        let t0 = std::time::Instant::now();
+        assert!((xefg_frame_ms(&mut last, t0) - 16.67).abs() < 0.01);
+        assert!((xefg_frame_ms(&mut last, t0 + std::time::Duration::from_millis(40)) - 40.0).abs() < 0.01);
+        assert_eq!(xefg_frame_ms(&mut last, t0 + std::time::Duration::from_millis(540)), 160.0);
+        assert_eq!(xefg_frame_ms(&mut last, t0 + std::time::Duration::from_millis(541)), 4.0);
+    }
+
+    #[test]
+    fn xefg_stall_and_turn_reset_history() {
+        let mut last = None;
+        let t0 = std::time::Instant::now();
+        assert!(!xefg_frame_ms_raw(&mut last, t0).1);
+        // Normal 33 ms frame: no stall.
+        let (ms, stalled) = xefg_frame_ms_raw(&mut last, t0 + std::time::Duration::from_millis(33));
+        assert!((ms - 33.0).abs() < 0.01 && !stalled);
+        // 250 ms hitch: clamps to 160 ms and flags stall reset.
+        let (ms, stalled) = xefg_frame_ms_raw(&mut last, t0 + std::time::Duration::from_millis(283));
+        assert_eq!(ms, 160.0);
+        assert!(stalled);
+
+        // Camera forward extracted from transposed inverse view matrix.
+        let fwd_z = camera_forward([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        let fwd_x = camera_forward([
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        assert!(!crate::dlssfg::forward_turned_too_far(fwd_z, fwd_z));
+        assert!(crate::dlssfg::forward_turned_too_far(fwd_z, fwd_x));
     }
 
     #[test]

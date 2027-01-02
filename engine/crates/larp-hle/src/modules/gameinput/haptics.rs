@@ -286,18 +286,20 @@ unsafe extern "system" fn output_step(group: usize) -> usize {
     unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(original)(group) }
 }
 
-/// How loud the title's mix stays `since` ms after first person was left:
-/// the title plays a splash of water 0.5 to 1.5 s after it (measured on
-/// its own mix, up to three times as loud as the street before it), so
-/// the mix dips softly there and comes back.
-fn dip(since: u64) -> f32 {
+/// How loud a frame of the title's mix with the peak `peak` stays `since`
+/// ms after first person was switched: the title plays a splash of water 0.5
+/// to 1.5 s after it (measured on its own mix, up to three times as loud
+/// as the street before it). Only what is louder than the sound before the
+/// switch (`level`) is held down to it; everything else keeps its volume.
+fn dip(since: u64, peak: f32, level: f32) -> f32 {
     const LOW: f32 = 0.12;
-    match since {
-        400..500 => 1.0 - (1.0 - LOW) * (since - 400) as f32 / 100.0,
-        500..1500 => LOW,
-        1500..1900 => LOW + (1.0 - LOW) * (since - 1500) as f32 / 400.0,
-        _ => 1.0,
-    }
+    let most = level.max(0.02) * 1.2;
+    if !(400..1900).contains(&since) || peak <= most { 1.0 } else { (most / peak).max(LOW) }
+}
+
+/// The mix's usual peak, followed slowly (about a second), up and down.
+fn follow(level: f32, peak: f32) -> f32 {
+    level + (peak - level) * 0.02
 }
 
 /// Lays [`dip`] on the mix about to be handed out. `LARP_SPLASH_MS=0`
@@ -307,21 +309,45 @@ fn dip(since: u64) -> f32 {
 /// `group` is the live group the title's output step was called with.
 unsafe fn splash(group: usize) {
     static ASKED: OnceLock<(bool, bool)> = OnceLock::new();
-    static GAIN: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+    /// Of each group: the gain at the end of its last frame, its usual peak.
+    static HEARD: Mutex<Vec<(usize, f32, f32)>> = Mutex::new(Vec::new());
     let (log, quiet) = ASKED.get_or_init(|| {
         (super::playstation::env_flag("LARP_GROUP_LOG"), std::env::var("LARP_SPLASH_MS").as_deref() != Ok("0"))
     });
-    let since = crate::firstperson::since_left_ms();
-    let to = since.filter(|_| *quiet).map_or(1.0, dip);
-    let from = f32::from_bits(GAIN.swap(to.to_bits(), Ordering::Relaxed));
-    let change = from != 1.0 || to != 1.0;
-    if !*log && !change {
-        return;
-    }
+    let since = crate::firstperson::since_switch_ms();
     // SAFETY: the live group's own fields, as in `take`.
     unsafe {
         let channels = (std::ptr::read_volatile((group + GROUP_CHANNELS) as *const u32) as usize).min(16);
         let buffers = (group + GROUP_BUFFERS) as *const *mut f32;
+        let mut before = 0.0f32;
+        for c in 0..channels {
+            let data = *buffers.add(c);
+            if !data.is_null() {
+                before = std::slice::from_raw_parts(data, FRAME).iter().fold(before, |p, v| p.max(v.abs()));
+            }
+        }
+        let (from, to) = {
+            let mut heard = HEARD.lock().unwrap_or_else(|e| e.into_inner());
+            let at = heard.iter().position(|h| h.0 == group).unwrap_or_else(|| {
+                if heard.len() >= 16 {
+                    heard.clear();
+                }
+                heard.push((group, 1.0, before));
+                heard.len() - 1
+            });
+            let h = &mut heard[at];
+            let inside = since.is_some_and(|t| t < 1900);
+            // Down at once, up again softly over about 0.2 s.
+            let to = since.filter(|_| *quiet).map_or(1.0, |t| dip(t, before, h.2)).min(h.1 + 0.05);
+            if !inside {
+                h.2 = follow(h.2, before);
+            }
+            (std::mem::replace(&mut h.1, to), to)
+        };
+        let change = from != 1.0 || to != 1.0;
+        if !*log && !change {
+            return;
+        }
         let mut peak = 0.0f32;
         for c in 0..channels {
             let data = *buffers.add(c);
@@ -352,12 +378,18 @@ unsafe fn splash(group: usize) {
 #[cfg(test)]
 mod dip_tests {
     #[test]
-    fn the_mix_dips_only_around_the_splash() {
-        assert_eq!(super::dip(0), 1.0);
-        assert_eq!(super::dip(399), 1.0);
-        assert!(super::dip(1000) < 0.2);
-        assert!(super::dip(1899) > 0.99);
-        assert_eq!(super::dip(60_000), 1.0);
+    fn only_what_is_louder_than_before_is_held_down() {
+        // The street as before keeps its volume, also right after the switch.
+        assert_eq!(super::dip(1000, 0.2, 0.2), 1.0);
+        // The splash, three times as loud, comes down to about the street.
+        let g = super::dip(1000, 0.6, 0.2);
+        assert!((0.6 * g - 0.24).abs() < 1e-4);
+        // Never silence, and nothing outside its moment.
+        assert!(super::dip(1000, 1.0, 0.0) >= 0.12);
+        assert_eq!(super::dip(399, 1.0, 0.1), 1.0);
+        assert_eq!(super::dip(1900, 1.0, 0.1), 1.0);
+        // The usual peak follows both ways.
+        assert!(super::follow(0.2, 0.6) > 0.2 && super::follow(0.6, 0.2) < 0.6);
     }
 }
 
@@ -567,14 +599,14 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
         MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualProtect,
     };
     let setting = parse_haptics_setting(std::env::var("LARP_DS_HAPTICS").ok().as_deref());
-    match setting {
-        // The mixer's hook stays: the first-person switch needs it (`splash`).
-        HapticsSetting::Off => tracing::debug!("haptics: disabled by LARP_DS_HAPTICS=0"),
-        HapticsSetting::Auto if super::playstation::mode() == super::playstation::Mode::Off => {
-            tracing::debug!("haptics: skipped because LARP_DUALSENSE=0");
-            return;
-        }
-        HapticsSetting::Auto | HapticsSetting::ForceOn => {}
+    let ds_off = setting == HapticsSetting::Off
+        || (setting == HapticsSetting::Auto && super::playstation::mode() == super::playstation::Mode::Off);
+    // The mixer's hook stays even when DualSense haptics are off so the
+    // first-person switch splash silencer (`splash`) always runs.
+    if setting == HapticsSetting::Off {
+        tracing::debug!("haptics: disabled by LARP_DS_HAPTICS=0 (mixer hook kept for splash guard)");
+    } else if ds_off {
+        tracing::debug!("haptics: DualSense player skipped because LARP_DUALSENSE=0 (mixer hook kept for splash guard)");
     }
     LOG.store(super::playstation::env_flag("LARP_HAPTICS_LOG"), Ordering::Relaxed);
     if OUTPUT_STEP + OUTPUT_PROLOGUE.len() > size {
@@ -642,7 +674,7 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
         VirtualProtect(at as *const _, patch.len(), old, &mut old);
     }
     HOOKED.store(true, Ordering::Release);
-    if setting == HapticsSetting::Off {
+    if ds_off {
         return;
     }
     if setting == HapticsSetting::ForceOn || super::playstation::present() {

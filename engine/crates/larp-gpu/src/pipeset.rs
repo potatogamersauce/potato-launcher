@@ -118,6 +118,40 @@ fn on() -> Option<bool> {
     }))
 }
 
+/// `SetPipelineState` and `Present` turn guard, plus optional PSO creation turn
+/// guard (`LARP_PSO_CREATE_IN_TURN`: default `off`, `1`/`on`/`true`/`yes` force
+/// on). Off by default because holding `TURN` across cold `Create*PipelineState`
+/// calls halved pipeline compilation throughput in live 621.47 testing;
+/// `FirstBind` (64-stripe lock) and `LARP_SET_IN_TURN` remain active.
+fn pso_create_in_turn(asked: Option<&str>, _driver_version: Option<u32>) -> bool {
+    matches!(
+        asked.map(str::trim).map(str::to_ascii_lowercase).as_deref(),
+        Some("1" | "on" | "true" | "yes")
+    )
+}
+
+fn create_in_turn_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if let Some(&on) = ON.get() {
+        return on;
+    }
+    let Some(host) = crate::host::host() else {
+        return false;
+    };
+    *ON.get_or_init(|| {
+        let ver = host.nvidia_driver_version();
+        let on = pso_create_in_turn(std::env::var("LARP_PSO_CREATE_IN_TURN").ok().as_deref(), ver);
+        tracing::info!(on, driver_version = ?ver, "pipeline creation serialized with driver turn (LARP_PSO_CREATE_IN_TURN)");
+        on
+    })
+}
+
+/// Runs `f` holding the driver turn when `LARP_PSO_CREATE_IN_TURN` is active.
+pub(crate) fn with_turn<R>(f: impl FnOnce() -> R) -> R {
+    let _turn = create_in_turn_on().then(take).flatten();
+    f()
+}
+
 /// `SetPipelineState`.
 ///
 /// # Safety
@@ -233,6 +267,17 @@ mod tests {
         assert!(!super::in_turn(None, false));
         assert!(!super::in_turn(Some("0"), true));
         assert!(super::in_turn(Some(" 1 "), false));
+    }
+
+    #[test]
+    fn pso_create_in_turn_is_opt_in() {
+        assert!(!super::pso_create_in_turn(None, Some(62147)));
+        assert!(!super::pso_create_in_turn(Some("auto"), Some(62100)));
+        assert!(!super::pso_create_in_turn(None, Some(61742)));
+        assert!(!super::pso_create_in_turn(None, None));
+        assert!(!super::pso_create_in_turn(Some("0"), Some(62147)));
+        assert!(super::pso_create_in_turn(Some("1"), None));
+        assert!(super::pso_create_in_turn(Some("on"), Some(62147)));
     }
 
     #[test]

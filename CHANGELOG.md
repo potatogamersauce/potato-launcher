@@ -1,11 +1,184 @@
-# Potato 5.0.10
+# Potato 6.0.1
 
-An Xbox Series compatibility launcher and engine for Windows, tuned for graphics cards with 4 GB. Made by Alyong.
+An Xbox Series compatibility launcher for Windows with two engines, Native PC and Classic. Made by Alyong.
 
 It is built for and tested with **one game**, the one whose program is `game_scarlett_master.exe`. You need your own copy of it.
 
 Unofficial fan project. It contains no game files and does not get you the game. Not made, approved or supported by Microsoft, the
 makers of the game, or the authors of the projects it is based on.
+
+## Before you update
+
+- **Native PC makes its shader file again, once, and then compiles it for your card.** From an empty folder that took 52 minutes on my laptop
+  (i5-11400H): 17 for the file and 35 for the card. An update can be shorter. Keep a laptop plugged in and let it finish
+- **Classic** keeps its prepared shaders if you come from 5.0.10. If you come from 6.0.0 it makes a part of them again, once. A new install needs about half an hour on a laptop like mine
+- Your saves, settings, keys and mods stay
+- On a card with 4 GB I suggest **Native PC at 1280x720**
+
+## New in 6.0.1
+
+**Speed**
+
+- **Native PC no longer gets stuck at 15 fps with XeSS 2x.** The waiting of the game and of frame generation got in each other's way, mostly
+  in the fast modes and in the first seconds after loading
+- Native PC uses about 200 MB less video memory on 4 GB cards
+- Quality and Ultra Quality use 1600x900 on 4 GB cards. 1920x1080 does not fit there, and System check now says so and puts it right
+
+| RTX 3050 laptop, 4 GB, XeSS 2x, standing still | Real fps in 6.0.1 |
+| --- | --- |
+| Native PC, Ultra Performance, 1280x720 | 38 to 39 (it was locked at 15) |
+| Native PC, Performance, 1280x720 | 31 to 32 |
+| Native PC, Balanced, 1280x720 | 23 to 30 |
+| Native PC, Quality, 1600x900 | about 21 |
+| Classic, all modes, 1280x720 | 17 to 21 |
+
+Real fps is what the game itself draws; with frame generation you see about twice that. These are short runs at one place, and a warm laptop is at the
+lower end.
+
+**Light and shadows**
+
+- **Classic: big square shadows over you, the car and the road.** They came in about half of the starts on my PC and have not come back in any
+  start since the fix. This is probably the wide shadow that followed you and kept you out of the sun
+- **Classic has the shaders of 5.0.10 back.** 6.0.0 came with newly made ones, and such a set gave me black squares once before
+- **Classic: lamps that lit only the upper part of the picture**, above a straight line. Very large shadow jobs were thrown away whole, and
+  now they run in parts. I could not make this happen on my own card, so please tell me if you still see it
+- **Cards without ray tracing, Native PC:** a new light estimate that remembers what it saw around you, so colours are right and daylight is no longer washed out
+- **Cards without ray tracing, both engines:** lamps, cars and people get shadow maps, and the sun all its shadow layers
+- Classic: saves get their full waiting time above 30 fps, shallow water moves at one speed, and street lamps are seen from far away
+
+**First start**
+
+- **Classic: a new install of 6.0.0 wanted to make all 83,000 shaders before it let you in, and seemed stuck at 2 %.** The list of the
+  shaders the game really draws was missing from the download. It is back, so it is about 7,000. On my laptop a first start from an empty
+  folder took 32 minutes, most of it in the first half of the bar, and the second start 2 minutes. If you close it, it goes on where it was
+- The Play page shows the settings Potato picked for your card right away
+
+**Less in your way**
+
+- Native PC shows the **video memory warning** once for about ten seconds, and you can turn all these warnings off on the Settings page
+- Native PC **skips the intro videos** when you ask for it. The switch did nothing there before
+- No more "Controller disconnected" at every start of Native PC
+- The performance panel **says which engine is running**
+
+**Launcher and menus**
+
+- One settings list for both engines, which shows what each engine can do
+- Native PC has Potato's own menu and performance panel, with picture looks, lens effects and aim assist. Classic got the picture, weather
+  and view settings that Native PC had
+- **Mod hotkeys** are read from the mods' own files, you can change them in the launcher, and Potato moves its own key when a mod needs it
+- A new mod browser, and mods are installed and removed correctly
+- **Trophies** have their real names, and the pop-up works in both engines
+- Making the Native PC shader file is no longer stopped after 15 minutes
+- New icon and cover. Thank you to everyone who sends me ideas and pictures
+
+## What I tested, and what I did not
+
+| | |
+| --- | --- |
+| **Played in the game** | RTX 3050 laptop 4 GB, driver 621.47, Windows 11: both engines, with and without ray tracing, all modes in Native PC, by day and night, outside and inside |
+| **Checked by program only** | The settings for other RTX, GTX 16, RX 6000 to 9000 and Arc cards |
+| **Not tested** | A real GTX, AMD or Intel card. HDR, ultrawide and 4K. Online play |
+
+Does not run: GTX 10 and older, RX 5000 and older. They have no mesh shaders, which the game needs.
+
+**Still open**
+
+- 4 GB is very little for this game. Both engines ask for more than the card has, so expect late textures and short stutters, above all
+  after fast travel. Once, in a test that jumped from place to place, Windows restarted the graphics driver in Native PC
+- A bright flash for a moment after a jump from a dark room into the sun
+- A yellow-green sky on an RTX 2060 and a blue picture at the club stairs, from your reports: I could not make them happen yet
+- "The game closed while it was starting (code 1)" on another RTX 3050 laptop: I need your logs (Sessions page, *Export Logs (.zip)*)
+
+## Files
+
+`Potato-Setup.exe` is the installer and the way to update. The portable zip needs no installing. The source code is in the source zip (GPL-3.0).
+`SHA256SUMS.txt` lets you check the files. The projects and people this is based on are in `CREDITS.md`.
+
+---
+
+# Potato 6.0.0 — Full Patch Notes
+
+Potato 6.0.0 is a major release introducing the **Native PC** engine alongside **Classic**, a unified warm Potato UI across the launcher and both engines, improved 4 GB VRAM budgeting, a full Mod Browser & Mod Hotkey manager, embedded 3D trophy support, and hardware-adaptive presets for both RT and Non-RT GPUs.
+
+### Downloads
+- **`Potato-Setup.exe`** — Standard installer (recommended; installs Launcher, Classic Engine, Native PC Engine, and uninstaller).
+- **`Potato-6.0.0-portable.zip`** — Portable archive (extract and run `Potato.exe`).
+- **`Potato-6.0.0-source.zip`** — Full GPL-3.0 source code snapshot.
+- **`SHA256SUMS.txt`** — SHA-256 verification checksums for all release files.
+
+*(Proprietary vendor libraries — DLSS, FSR, XeSS, Streamline — are not bundled in release archives; the launcher checks and downloads them on demand from System Check.)*
+
+---
+
+### Dual-Engine Architecture (Classic + Native PC)
+- **Highlighted Engine Selector (Play Tab):** Switch cleanly between **Classic** and **Native PC** right from the Play tab.
+- **Engine-Aware Launcher Settings:** Settings dynamically adapt to the active engine, with bidirectional sync for Native PC upscaling, Neural Rendering, and Frame Warp options (`fsr4_int8`, `frame_warp`, `frame_warp_reach`, `neural_rendering`, `neural_rendering_scale`, `nr_passes`, `nr_color_tone`).
+- **Per-Engine Shader Preparation:** Dedicated **Classic** and **Native PC** shader preparation cards with live progress tracking.
+- **System Check & Runtimes:** Detects missing upscaler/engine runtimes and guides one-click installation before launching either engine.
+
+---
+
+### Launcher UI & Features
+- **Full Resolution Dropdown:** Replaced the two-button picker with an aspect-aware resolution dropdown (`1280x720`, `1366x768`, `1600x900`, `1920x1080`, `2560x1440`, `3840x2160`, plus `16:10`, `21:9`, `32:9`, and `4:3` presets).
+- **5 GPU-Adaptive Performance Modes:**
+  - **Ultra Performance** — Maximum FPS, **No RT** (always Non-RT on every card; recommended for GTX / Non-RT GPUs).
+  - **Performance** — High FPS with Hardware Ray Tracing.
+  - **Balanced** — Balanced visuals & stability with Hardware Ray Tracing.
+  - **Quality** — High fidelity for 8 GB+ GPUs.
+  - **Ultra Quality** — Maximum fidelity for 12 GB+ GPUs.
+  - *Non-RT cards automatically run Non-RT across all 5 modes; RT-capable cards keep Hardware RT ON in Performance through Ultra Quality.*
+- **Mod Browser & Mod Manager:**
+  - Live browsing across all 8 community categories with thumbnails, descriptions, screenshots, infinite scroll, and debounced live search.
+  - Automatic GitHub release and direct HTTPS archive/plugin installation into the shared `mods` folder (works on both Classic and Native PC), with browser fallback for protected download pages.
+  - **SixM Online Multiplayer** moved into **Mods & Add-ons**, with automatic `bin` → `engines\fast` junction support so SixM detects the Classic engine cleanly.
+- **Mod Hotkeys & Conflict Resolution:**
+  - New **Mod Hotkeys** editor bar on the Mods tab.
+  - Deterministic conflict resolver gives enabled mods priority over engine shortcuts (`F9`/`F10`/`F11`), automatically remaps conflicting engine keys, persists them in `potato.ini`, and restores defaults when a mod is disabled.
+- **Trophies Tab & In-Game Popups:**
+  - Embedded 3D trophy cup icons (Bronze, Silver, Gold, Platinum, Locked) with progress bars in the Launcher.
+  - Animated in-game top-center trophy popup with 3D cup icon and chime sound.
+- **Unified Controls Sync:**
+  - `controls.ini` (including `engines\fast\controls.ini`) automatically syncs to both Classic and Native PC (`bindings.ini`) along with keyboard/mouse and controller prompt preferences (`PlayStation`, `Xbox`, `Keyboard & Mouse`).
+
+---
+
+### Native PC Engine
+- **Original Potato UI & Overlay Redesign:**
+  - Replaced the old polyline sparkline with Potato's vertical amber/orange/red bar-chart frame-time histogram.
+  - Redesigned the F9 mini bar into a rounded capsule pill with clean pixel bounds (fixes right-edge flicker during cutscenes).
+  - Refined the F10 in-game settings menu with warm amber-bordered rounded pill row highlights and updated the F9 full card header to `v6.0.0`.
+- **Mod Discovery Fixed:** F10 → Mods now scans `LARP_MODS_DIR` (including disabled mods) so installed `.asi` / `.dll` mods appear accurately instead of showing `"No mods found"`.
+- **4 GB VRAM Optimization:**
+  - Lowered default `<= 4 GB` streaming target to `LARP_STREAM_BUDGET_MB=1792` to reduce shared GPU memory spill.
+  - Skips heavy optional RT extra hooks (`pt_plants`, `tree_reflections`, `hair_tile_shadows`) on `<= 4 GB` GPUs while keeping base Hardware RT active.
+  - Respects explicit user resolution choices from `settings.ini`.
+
+---
+
+### Classic Engine
+- **Indoor Graphical Fixes:** Resolved blocky indoor wall/ceiling pixelation (`volumetrics_raymarch_resolution_unclamped=off`, `volumetrics_lighting_quality=default`, `directional/local/rt_local_shadows=medium`).
+- **Non-RT Interior Lighting Fix:** Tightened `roomlight.rs` bounds (`USUAL=[0.65, 0.35, 0.65, 0.5, 0.25]`, `most=2.2`) exclusively for `Ultra Performance` and Non-RT GPUs to tame indoor sky leaks, blown-out highlights, and exposure pumping.
+- **Smoother Mouse Camera & Minigames:**
+  - Raised direct-camera liveness timeout from `100 ms` to `500 ms` (eliminating stop-and-go pauses during frame spikes).
+  - Added `[-240, 240]` per-frame outlier spike clamping to reduce camera jitter at low FPS while preserving 1:1 mouse feel and right-stick minigame support.
+- **4 GB Memory & Streaming Tuning:** Lowered Classic 4 GB `--stream-budget` to `2560 MB` and `texture_upgrades_a_frame` to `32` (with `LARP_PSO_LRU=1`, `LARP_DEFER_DEPTH_TWINS=1`, `LARP_COMPACT_BACKOFF=0`) to reduce VRAM eviction thrashing and CPU spikes.
+
+---
+
+### Important Notes & Tips
+- **First Native PC Launch:** Automatically builds its local `render.pack` shader archive and compiles pipelines once (takes several minutes). Running once as Administrator allows NVIDIA's driver to expand its shader cache ceiling.
+- **4 GB Laptop GPUs (e.g., RTX 3050 4 GB):** Playing at `1080p` with Hardware RT exceeds the ~3.3 GB Windows DXGI VRAM budget. For steadier 15–20+ base FPS under laptop thermal throttling, use **`1280x720` or `1600x900`**, **`1080p + DLSS Performance`**, or **`Ultra Performance (No RT)`**.
+- **Feature Availability:** Reflex 2 Frame Warp and Neural Rendering are **Native PC** features only.
+- **Validation Disclosure:** Physical testing was performed on an **RTX 3050 Laptop (4 GB, 75 W TGP, i5-11400H, 24 GB RAM)**. Multi-GPU profiles across Entry-level Non-RT, 6 GB, 8 GB, 12 GB, and 24 GB cards were software-validated via `--test-profiles` (35/35 checks passed) rather than physically benchmarked on high-end hardware.
+
+---
+
+### License & Credits
+Licensed under **GNU GPL v3.0 or later**. Full upstream and community attributions are included in `CREDITS.md`, `NOTICE`, and `LICENSE`.
+
+---
+
+# Potato 5.0.10
 
 ## New in 5.0.10
 

@@ -98,7 +98,6 @@ const LAYOUT: &[Page_] = &[
         Icon::Screen,
         &[
             ("look.section.output", &["*console", "+display_mode", "+stretch", "resolution", "frame_rate", "sync_interval"]),
-            ("look.section.language", &["language"]),
         ],
     ),
     (
@@ -107,7 +106,7 @@ const LAYOUT: &[Page_] = &[
         &[
             (
                 "look.section.image",
-                &["gamma", "exposure", "color_filter", "color_filter_strength", "filter_vibrance", "filter_contrast", "filter_sharpen"],
+                &["gamma", "exposure", "color_temperature", "yellow_filter", "shadow_lift", "dark_edges", "color_filter", "color_filter_strength", "filter_vibrance", "filter_contrast", "filter_sharpen"],
             ),
             (
                 "look.section.blur",
@@ -123,6 +122,7 @@ const LAYOUT: &[Page_] = &[
                     "vignette",
                     "lens_flares",
                     "light_glow",
+                    "heat_haze",
                 ],
             ),
         ],
@@ -144,7 +144,7 @@ const LAYOUT: &[Page_] = &[
         "look.tab.world",
         Icon::Drop,
         &[
-            ("look.section.weather", &["rain_fix"]),
+            ("look.section.weather", &["weather", "rain_fix"]),
             ("look.section.detail", &["texture_detail", "crowd_density", "traffic_density", "taa"]),
         ],
     ),
@@ -153,7 +153,7 @@ const LAYOUT: &[Page_] = &[
         Icon::Pad,
         &[
             ("look.section.mouse", &["+sensitivity", "+invert_y", "+wheel_invert"]),
-            ("look.section.camera", &["first_person", "fov_on_foot", "fov_in_vehicle", "+vehicle_auto_center"]),
+            ("look.section.camera", &["first_person", "first_person_fov", "fov_on_foot", "fov_in_vehicle", "third_person_fov", "+vehicle_auto_center"]),
             ("look.section.vehicle", &["*keyboard_driving"]),
             ("look.section.pad", &["+controls", "+prompts", "+ds_triggers", "+ds_trigger_strength", "+ds_lightbar", "+ds_haptics", "+haptics_gain", "+ds_speaker"]),
         ],
@@ -166,7 +166,7 @@ const LAYOUT: &[Page_] = &[
                 "look.section.panels",
                 &["+panel_shown", "+perf_overlay", "+panel_corner", "+panel_scale", "+panel_opacity", "+panel_color", "+panel_small_detail"],
             ),
-            ("look.section.menu", &["*see", "*text"]),
+            ("look.section.menu", &["*see", "*text", "language"]),
             ("look.section.share", &["*export", "*import"]),
         ],
     ),

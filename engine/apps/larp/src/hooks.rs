@@ -2895,6 +2895,25 @@ pub fn turn_limit(blake3_hex: &str, base: usize) {
     }
 }
 
+/// All four layers of the sun's shadows where the card traces no rays (the consoles' profiles allow three, and the shadow of a tall building
+/// then ends in a line 40 metres away). `LARP_SUN_LAYERS=all` asks for it; the launcher does for such cards.
+/// (Darner / Aura 2.0.0, GPL-3.0-or-later.) Call before the title runs.
+pub fn sun_layers(blake3_hex: &str, base: usize) {
+    if !std::env::var("LARP_SUN_LAYERS").is_ok_and(|v| v.trim().eq_ignore_ascii_case("all")) {
+        return;
+    }
+    let Some(l) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.sun_shadow_layers) else {
+        tracing::warn!("hook: none for this build (sun shadow layers)");
+        return;
+    };
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
+    // code runs yet; the bytes are checked before they are changed.
+    match unsafe { larp_loader::patch(base + l.rva, l.old, l.new) } {
+        Ok(()) => tracing::info!("hook: the sun's shadows have all four of their layers (title+{:#x})", l.rva),
+        Err(e) => tracing::warn!("hook: the sun's shadow layers at title+{:#x} not patched: {e}", l.rva),
+    }
+}
+
 /// Mip streaming's decisions as they were, for the diagnostics counts
 /// (`larp_gpu::texevents::mips`): add entry, eligible, lower caps,
 /// records' expiry, handle release, record init, owner band (the swap-in's

@@ -79,6 +79,7 @@ fn windows_resources() {
         return;
     }
     println!("cargo:rerun-if-changed=potato.ico");
+    println!("cargo:rerun-if-changed=../../POTATO-VERSION");
     let ico = std::fs::read("potato.ico").expect("potato.ico");
     let mut res = Vec::new();
     // One entry: its header (type, name, language), then its bytes, each part on 4 bytes.
@@ -127,8 +128,16 @@ fn windows_resources() {
         out[4..6].copy_from_slice(&u16::from(text.is_some() || value.is_empty()).to_le_bytes());
         out
     }
-    let version = std::env::var("LARP_BUILD").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "0.0".into());
-    let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    let version = std::env::var("LARP_BUILD").ok().filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| include_str!("../../POTATO-VERSION").trim().to_owned());
+    let mut parts = version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default()
+        .split('.')
+        .map(|p| p.parse::<u16>().map(u32::from).unwrap_or(0));
     let mut next = || parts.next().unwrap_or(0);
     let (high, low) = (next() << 16 | next(), next() << 16 | next());
     let fixed: Vec<u8> = [0xFEEF_04BDu32, 0x1_0000, high, low, high, low, 0x3F, 0, 0x4_0004, 1, 0, 0, 0]

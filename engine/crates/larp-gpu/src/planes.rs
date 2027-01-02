@@ -49,6 +49,9 @@ cbuffer Params : register(b0) {
     float sharpen;
     float inv_w;
     float inv_h;
+    // What red, green and blue are multiplied by, as light; and how much lighter the dark parts get.
+    float3 tint;
+    float lift;
 };
 struct Corner {
     float4 at : SV_Position;
@@ -181,6 +184,12 @@ float3 apply_vibrance_and_contrast(float3 c) {
     }
     return c;
 }
+// The dark parts of a picture in HDR, lighter: up to four times below half a nit, less and less up to 40 nits. Black stays black.
+// (This and what `tint` and `lift` do: as Native PC has it, screen.hlsl.)
+float3 lifted(float3 nits) {
+    float y = dot(nits, float3(0.2627, 0.6780, 0.0593));
+    return y > 0.0 && y < 40.0 ? nits * (1.0 + 10.0 * lift * (1.0 - smoothstep(-1.0, log2(40.0), log2(y)))) : nits;
+}
 float4 texel(Corner c) : SV_Target {
     float4 col = plane.Sample(stretch, c.uv);
     // flags & 2: SDR UI plane over HDR10 PQ back buffer (never filtered)
@@ -210,9 +219,10 @@ float4 texel(Corner c) : SV_Target {
     bool need_grade = (filter_preset != 0u && filter_strength > 0.001)
         || abs(vibrance) > 0.001
         || abs(contrast) > 0.001;
+    bool toned = any(tint != 1.0);
     if ((flags & 1u) != 0u) {
-        if (exposure_mul != 1.0 || need_grade) {
-            float3 nits = pq_to_linear(col.rgb) * exposure_mul;
+        if (exposure_mul != 1.0 || need_grade || toned || lift > 0.0) {
+            float3 nits = lifted(pq_to_linear(col.rgb) * exposure_mul * tint);
             if (need_grade) {
                 float pw = max(paper_white_nits, 80.0);
                 float3 norm = nits / pw;
@@ -227,9 +237,13 @@ float4 texel(Corner c) : SV_Target {
             col.rgb = linear_to_pq(nits);
         }
     } else {
-        if (exposure_mul != 1.0) {
-            float3 lin = pow(max(col.rgb, 0.0), 2.2) * exposure_mul;
+        if (exposure_mul != 1.0 || toned) {
+            float3 lin = pow(max(col.rgb, 0.0), 2.2) * exposure_mul * tint;
             col.rgb = pow(saturate(lin), 1.0 / 2.2);
+        }
+        if (lift > 0.0) {
+            float dark = saturate(1.0 - 2.0 * max(col.r, max(col.g, col.b)));
+            col.rgb += lift * dark * dark;
         }
         if (need_grade) {
             float3 rgb = col.rgb;
@@ -296,6 +310,30 @@ pub fn ask_filter_sharpen(s: f64) {
     FILTER_SHARPEN.store(clamped.to_bits(), Ordering::Relaxed);
 }
 
+/// The picture bluer (down to -1) or yellower (up to 1; 0: as it is), and its dark parts lighter (0 to 0.3).
+static WARMTH: AtomicU32 = AtomicU32::new(0);
+static LIFT: AtomicU32 = AtomicU32::new(0);
+
+pub fn ask_warmth(warmth: f64) {
+    WARMTH.store(if warmth.is_finite() { (warmth as f32).clamp(-1.0, 1.0) } else { 0.0 }.to_bits(), Ordering::Relaxed);
+}
+
+pub fn ask_lift(lift: f64) {
+    LIFT.store(if lift.is_finite() { (lift as f32).clamp(0.0, 0.3) } else { 0.0 }.to_bits(), Ordering::Relaxed);
+}
+
+/// What red, green and blue are multiplied by, as light; grey stays as bright as it was. Exactly 1 each: nothing is done.
+fn tint(warmth: f32, hdr: bool) -> [f32; 3] {
+    if warmth == 0.0 {
+        return [1.0; 3];
+    }
+    let red = (0.45 * warmth).exp2();
+    let of = [red, 1.0, 1.0 / red];
+    let weights = if hdr { [0.2627, 0.6780, 0.0593] } else { [0.2126, 0.7152, 0.0722] };
+    let grey: f32 = of.iter().zip(weights).map(|(c, w)| c * w).sum();
+    of.map(|c| c / grey)
+}
+
 /// Current exposure offset in EV.
 pub fn exposure_ev() -> f32 {
     f32::from_bits(EXPOSURE_EV.load(Ordering::Relaxed))
@@ -314,7 +352,7 @@ pub fn filter_active() -> bool {
 /// Whether a non-zero exposure offset or any built-in game filter is currently active
 /// (when false, single-plane same-size presents stay on the 0.00 ms CopyResource fast path).
 pub(crate) fn exposure_active() -> bool {
-    exposure_ev().abs() > 1e-4 || filter_active()
+    exposure_ev().abs() > 1e-4 || filter_active() || [&WARMTH, &LIFT].iter().any(|v| f32::from_bits(v.load(Ordering::Relaxed)) != 0.0)
 }
 
 /// Status string for the F10 settings menu.
@@ -387,7 +425,7 @@ impl Pass {
                     Constants: D3D12_ROOT_CONSTANTS {
                         ShaderRegister: 0,
                         RegisterSpace: 0,
-                        Num32BitValues: 10,
+                        Num32BitValues: 16,
                     },
                 },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
@@ -610,6 +648,10 @@ pub(crate) fn record(
                 ih,
             )
         };
+        // (The interface's plane keeps its colours.)
+        let [red, green, blue] = tint(if blend { 0.0 } else { f32::from_bits(WARMTH.load(Ordering::Relaxed)) }, hdr);
+        let lift = if blend { 0 } else { LIFT.load(Ordering::Relaxed) };
+        // (A vector does not cross a register of four: 10 and 11 are empty.)
         let constants = [
             exposure_mul.to_bits(),
             paper_white.to_bits(),
@@ -621,6 +663,12 @@ pub(crate) fn record(
             f_sharp.to_bits(),
             inv_w.to_bits(),
             inv_h.to_bits(),
+            0,
+            0,
+            red.to_bits(),
+            green.to_bits(),
+            blue.to_bits(),
+            lift,
         ];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
         let window_viewport = aspect_viewport(size);

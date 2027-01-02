@@ -1173,12 +1173,16 @@ PSOut main(float4 sv_pos : SV_Position) {
 
     float3 ibl_s_sc  = c_2a0.x * ibl_spec_raw;
 #ifdef POTATO_NO_RAYS
-    ibl_s_sc = potato_indoor_mirror(((open_tex2d_u(t0, 0x06c0u).Load(int3(px_u, py_u, 0)).y >> 3u) & 1u) != 0u, ibl_s_sc, c_2a0.y);
+    bool potato_in = ((open_tex2d_u(t0, 0x06c0u).Load(int3(px_u, py_u, 0)).y >> 3u) & 1u) != 0u;
+    ibl_s_sc = potato_no_ray_spec(potato_in, ibl_s_sc, c_2a0.x * ibl_diff_raw, rough_b, c_2a0.y);
 #endif
     float  ibl_s_lm  = mad(asfloat(0x3d93a92au), ibl_s_sc.z, mad(asfloat(0x3e59999au), ibl_s_sc.x, asfloat(0x3f372474u) * ibl_s_sc.y));
     float3 ibl_s_ds  = mad(desat_w, ibl_s_lm - ibl_s_sc, ibl_s_sc);
 
     float3 ibl_sh_sc = c_2a0.x * ibl_sheen_raw;
+#ifdef POTATO_NO_RAYS
+    ibl_sh_sc = potato_no_ray_sheen(potato_in, ibl_sh_sc, c_2a0.x * ibl_diff_raw, c_2a0.y);
+#endif
     float  ibl_sh_lm = mad(asfloat(0x3d93a92au), ibl_sh_sc.z, mad(asfloat(0x3e59999au), ibl_sh_sc.x, asfloat(0x3f372474u) * ibl_sh_sc.y));
     float3 ibl_sh_ds = mad(desat_w, ibl_sh_lm - ibl_sh_sc, ibl_sh_sc);
 

@@ -45,6 +45,7 @@ pub mod rainfix;
 pub mod rainrange;
 pub mod runtime;
 pub mod screenfx;
+pub mod titlelook;
 pub mod aimassist;
 pub mod minigame;
 pub mod scriptstick;

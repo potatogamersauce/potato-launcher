@@ -460,23 +460,41 @@ pub(crate) fn pressure_tick(frame: u64) {
     // absorbs dense scene/crowd bursts without triggering streaming refusal
     // storms (level=4 skin/NPC mip starvation) while staying clear of WDDM paging.
     if let Some(f) = figures() {
+        let asked = ASKED.load(Relaxed);
         // #4684: if local VRAM peaked over budget and later subsided >= 128 MiB
         // below budget, re-assert Critical residency on card heaps so WDDM VidMm
-        // promotes any demoted heaps back into local VRAM.
+        // promotes any demoted heaps back into local VRAM. Guarded by a 15 s
+        // cooldown (AMER v7.0.0) so oscillation around the cliff never storms.
         static SAW_OVER_BUDGET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        static LAST_REPROMOTE: Mutex<Option<Instant>> = Mutex::new(None);
         if f.used > f.budget {
             SAW_OVER_BUDGET.store(true, Relaxed);
         } else if f.used + (128 << 20) <= f.budget && SAW_OVER_BUDGET.swap(false, Relaxed) {
-            if let Some(host) = crate::host::host_if_initialized() {
-                crate::heaps::repromote_card_heaps(&host.device);
-                tracing::info!(
-                    card_mb = f.used >> 20,
-                    budget_mb = f.budget >> 20,
-                    "card memory: VRAM pressure subsided; repromoted card heaps to Critical residency"
-                );
+            let now = Instant::now();
+            let may_repromote = {
+                let mut last = LAST_REPROMOTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if repromote_cooldown_elapsed(*last, now) {
+                    *last = Some(now);
+                    true
+                } else {
+                    false
+                }
+            };
+            if may_repromote {
+                if let Some(host) = crate::host::host_if_initialized() {
+                    crate::heaps::repromote_card_heaps(&host.device);
+                    tracing::info!(
+                        card_mb = f.used >> 20,
+                        budget_mb = f.budget >> 20,
+                        "card memory: VRAM pressure subsided; repromoted card heaps to Critical residency"
+                    );
+                }
             }
         }
-        let elastic_cap = elastic_cap_for(f, ASKED.load(Relaxed));
+        if let Some(host) = crate::host::host_if_initialized() {
+            vram_reserve_tick(host, asked);
+        }
+        let elastic_cap = elastic_cap_for(f, asked);
         crate::pager::elastic_tick(effective_used(f), elastic_cap);
     }
 }
@@ -763,6 +781,222 @@ pub const TINY_CARD_UNDER: u64 = 7 << 30;
 
 /// Dedicated physical video memory of the active GPU adapter in bytes, or `0`
 /// before the D3D12 host initializes.
+
+/// Minimum delay between WDDM heap repromotions after VRAM dips below budget
+/// (ported from AMER v7.0.0, GPL-3.0-or-later, Moriz Brasco).
+const REPROMOTE_COOLDOWN: Duration = Duration::from_secs(15);
+
+fn repromote_cooldown_elapsed(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|t| now.saturating_duration_since(t) >= REPROMOTE_COOLDOWN)
+}
+
+/// Physical VRAM boundary below which `LARP_VRAM_RESERVE=auto` enables WDDM
+/// local VRAM reservation (`4 / 6 / 8 GiB` cards, or `--card-budget < 10 GiB`).
+const VRAM_RESERVE_AUTO_UNDER: u64 = 10 << 30;
+const VRAM_RESERVE_INTERVAL: Duration = Duration::from_secs(1);
+const VRAM_RESERVE_HYSTERESIS: u64 = 32 << 20;
+const VRAM_RESERVE_MAX_REFUSALS: u32 = 5;
+const VRAM_RESERVE_SAFETY_MARGIN: u64 = 16 << 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VramReserveMode {
+    Auto,
+    On,
+    Off,
+}
+
+impl VramReserveMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+}
+
+fn parse_vram_reserve_mode(raw: Option<&str>) -> (VramReserveMode, bool) {
+    match raw.map(str::trim) {
+        None | Some("") => (VramReserveMode::Auto, false),
+        Some(s) if s.eq_ignore_ascii_case("auto") => (VramReserveMode::Auto, false),
+        Some(s)
+            if s == "1"
+                || s.eq_ignore_ascii_case("on")
+                || s.eq_ignore_ascii_case("true")
+                || s.eq_ignore_ascii_case("yes") =>
+        {
+            (VramReserveMode::On, false)
+        }
+        Some(s)
+            if s == "0"
+                || s.eq_ignore_ascii_case("off")
+                || s.eq_ignore_ascii_case("false")
+                || s.eq_ignore_ascii_case("no") =>
+        {
+            (VramReserveMode::Off, false)
+        }
+        Some(_) => (VramReserveMode::Auto, true),
+    }
+}
+
+fn vram_reserve_mode() -> VramReserveMode {
+    static MODE: std::sync::LazyLock<VramReserveMode> = std::sync::LazyLock::new(|| {
+        let raw = std::env::var("LARP_VRAM_RESERVE").ok();
+        let (mode, invalid) = parse_vram_reserve_mode(raw.as_deref());
+        if invalid {
+            tracing::warn!(
+                value = raw.as_deref().unwrap_or(""),
+                "card memory: unrecognized LARP_VRAM_RESERVE value; falling back to auto"
+            );
+        }
+        mode
+    });
+    *MODE
+}
+
+fn vram_reserve_enabled(mode: VramReserveMode, dedicated: u64, asked: u64) -> bool {
+    match mode {
+        VramReserveMode::Off => false,
+        VramReserveMode::On => true,
+        VramReserveMode::Auto => {
+            dedicated > 0
+                && (dedicated < VRAM_RESERVE_AUTO_UNDER
+                    || (asked > 0 && asked < VRAM_RESERVE_AUTO_UNDER))
+        }
+    }
+}
+
+fn vram_reserve_target(system_budget: u64, asked: u64, available_for_reservation: u64) -> u64 {
+    let effective = if asked == 0 { system_budget } else { system_budget.min(asked) };
+    let safe_available = available_for_reservation.saturating_sub(VRAM_RESERVE_SAFETY_MARGIN);
+    effective.min(if available_for_reservation > VRAM_RESERVE_SAFETY_MARGIN {
+        safe_available
+    } else {
+        available_for_reservation
+    })
+}
+
+fn vram_reserve_should_update(
+    held: Option<u64>,
+    current_reservation: u64,
+    available_for_reservation: u64,
+    target: u64,
+) -> bool {
+    if target == 0 {
+        return false;
+    }
+    let Some(prev) = held else {
+        return true;
+    };
+    target.abs_diff(prev) >= VRAM_RESERVE_HYSTERESIS
+        || current_reservation.saturating_add(VRAM_RESERVE_HYSTERESIS) <= target
+        || (available_for_reservation < prev && target < prev)
+}
+
+struct VramReserveState {
+    last_check: Option<Instant>,
+    logged_init: bool,
+    held: Option<u64>,
+    refusals: u32,
+    stopped: bool,
+}
+
+static VRAM_RESERVE: Mutex<VramReserveState> = Mutex::new(VramReserveState {
+    last_check: None,
+    logged_init: false,
+    held: None,
+    refusals: 0,
+    stopped: false,
+});
+
+static VRAM_RESERVED_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// Last successfully requested WDDM local VRAM reservation in bytes (0 if none).
+#[allow(dead_code)]
+pub(crate) fn vram_reserved_bytes() -> u64 {
+    VRAM_RESERVED_BYTES.load(Relaxed)
+}
+
+fn vram_reserve_tick(host: &crate::host::Host, asked: u64) {
+    let Ok(mut st) = VRAM_RESERVE.try_lock() else {
+        return;
+    };
+    if st.stopped {
+        return;
+    }
+    if st.last_check.is_some_and(|at| at.elapsed() < VRAM_RESERVE_INTERVAL) {
+        return;
+    }
+    st.last_check = Some(Instant::now());
+
+    if !st.logged_init {
+        st.logged_init = true;
+        let mode = vram_reserve_mode();
+        let dedicated = host.adapter_memory();
+        let enabled = vram_reserve_enabled(mode, dedicated, asked);
+        tracing::info!(
+            mode = mode.as_str(),
+            enabled,
+            dedicated_mb = dedicated >> 20,
+            asked_mb = asked >> 20,
+            "card memory: WDDM local VRAM reservation (LARP_VRAM_RESERVE)"
+        );
+        if !enabled {
+            st.stopped = true;
+            return;
+        }
+    }
+
+    let Some([system_budget, _used, available, current_res]) = host.local_video_memory_info() else {
+        st.stopped = true;
+        return;
+    };
+    let effective_budget = if asked == 0 { system_budget } else { system_budget.min(asked) };
+    let target = vram_reserve_target(system_budget, asked, available);
+    if !vram_reserve_should_update(st.held, current_res, available, target) {
+        return;
+    }
+
+    match host.set_video_memory_reservation(target) {
+        Some(Ok(())) => {
+            let prev_held_mb = st.held.unwrap_or(0) >> 20;
+            st.held = Some(target);
+            st.refusals = 0;
+            VRAM_RESERVED_BYTES.store(target, Relaxed);
+            tracing::info!(
+                asked_mb = target >> 20,
+                available_mb = available >> 20,
+                budget_mb = effective_budget >> 20,
+                system_budget_mb = system_budget >> 20,
+                prev_held_mb,
+                prev_current_mb = current_res >> 20,
+                "card memory: updated WDDM local VRAM reservation"
+            );
+        }
+        Some(Err(err)) => {
+            st.refusals += 1;
+            tracing::warn!(
+                refusal = st.refusals,
+                max_refusals = VRAM_RESERVE_MAX_REFUSALS,
+                asked_mb = target >> 20,
+                available_mb = available >> 20,
+                budget_mb = effective_budget >> 20,
+                error = %err,
+                "card memory: the system refused to reserve local VRAM"
+            );
+            if st.refusals >= VRAM_RESERVE_MAX_REFUSALS {
+                tracing::warn!(
+                    "card memory: stopping WDDM local VRAM reservation after {} consecutive refusals",
+                    VRAM_RESERVE_MAX_REFUSALS
+                );
+                st.stopped = true;
+            }
+        }
+        None => {
+            st.stopped = true;
+        }
+    }
+}
 pub fn dedicated_memory_bytes() -> u64 {
     static BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     if let Some(&b) = BYTES.get() {
@@ -1009,5 +1243,34 @@ mod tests {
         assert_eq!(may_place_limit(3350 << 20, 4 << 30), (3350 << 20) / 100 * 65);
         assert_eq!(may_place_limit(5152 << 20, 6 << 30), (5152 << 20) / 10 * 8);
         assert_eq!(may_place_limit(5152 << 20, 0), (5152 << 20) / 10 * 8);
+    }
+
+    #[test]
+    fn vram_reserve_policy_hysteresis_and_repromote_cooldown() {
+        assert_eq!(parse_vram_reserve_mode(None), (VramReserveMode::Auto, false));
+        assert_eq!(parse_vram_reserve_mode(Some("0")), (VramReserveMode::Off, false));
+        assert_eq!(parse_vram_reserve_mode(Some("off")), (VramReserveMode::Off, false));
+        assert_eq!(parse_vram_reserve_mode(Some("1")), (VramReserveMode::On, false));
+        assert_eq!(parse_vram_reserve_mode(Some("bogus")), (VramReserveMode::Auto, true));
+
+        assert!(vram_reserve_enabled(VramReserveMode::Auto, 4 << 30, 0));
+        assert!(vram_reserve_enabled(VramReserveMode::Auto, 8 << 30, 0));
+        assert!(!vram_reserve_enabled(VramReserveMode::Auto, 12 << 30, 0));
+        assert!(vram_reserve_enabled(VramReserveMode::Auto, 12 << 30, 6 << 30));
+        assert!(!vram_reserve_enabled(VramReserveMode::Off, 4 << 30, 0));
+        assert!(vram_reserve_enabled(VramReserveMode::On, 16 << 30, 0));
+
+        assert_eq!(vram_reserve_target(3367 << 20, 0, 3200 << 20), 3184 << 20);
+        assert_eq!(vram_reserve_target(3367 << 20, 3072 << 20, 4000 << 20), 3072 << 20);
+
+        assert!(!vram_reserve_should_update(None, 0, 0, 0));
+        assert!(vram_reserve_should_update(None, 0, 3000 << 20, 2900 << 20));
+        assert!(!vram_reserve_should_update(Some(2900 << 20), 2900 << 20, 3000 << 20, 2910 << 20));
+        assert!(vram_reserve_should_update(Some(2900 << 20), 2900 << 20, 3000 << 20, 2940 << 20));
+
+        let t0 = Instant::now();
+        assert!(repromote_cooldown_elapsed(None, t0));
+        assert!(!repromote_cooldown_elapsed(Some(t0), t0 + Duration::from_secs(14)));
+        assert!(repromote_cooldown_elapsed(Some(t0), t0 + REPROMOTE_COOLDOWN));
     }
 }

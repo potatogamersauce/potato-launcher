@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{CStr, c_char, c_void};
 use std::os::windows::fs::FileExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 
 use larp_formats::bcpack::{self, Tables};
@@ -485,6 +485,55 @@ const STAGING: u64 = 32 << 20;
 /// Maximum smaller requests that may bypass a blocked minimum-virtual-time
 /// winner before `Lanes::start` pauses bypasses so in-flight staging drains.
 const MAX_HOL_BYPASS: usize = 4;
+/// The class of the title's streaming ring and its waiting package reads.
+const REALTIME: usize = 3;
+/// Workers that may read above the title's threads at the same time.
+const MAX_LIFTED: usize = 2;
+
+/// A worker's higher priority for one real-time read (`LARP_DSTORAGE_LIFT`, off until it is proven; `1`: on): workers run below the title's threads, and
+/// on a full processor the reads the picture waits for came late. At most [`MAX_LIFTED`] at once. (Idea: VODKA 0.9.1's read shield, GPL-3.0.)
+struct Lift;
+
+static LIFTED: AtomicUsize = AtomicUsize::new(0);
+
+impl Lift {
+    fn new(class: usize) -> Option<Lift> {
+        static ON: OnceLock<bool> = OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var("LARP_DSTORAGE_LIFT").is_ok_and(|v| v.trim() == "1")) {
+            return None;
+        }
+        Self::take(class)
+    }
+
+    fn take(class: usize) -> Option<Lift> {
+        if class != REALTIME {
+            return None;
+        }
+        LIFTED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < MAX_LIFTED).then_some(n + 1)).ok()?;
+        worker_priority(true);
+        Some(Lift)
+    }
+}
+
+impl Drop for Lift {
+    fn drop(&mut self) {
+        worker_priority(false);
+        LIFTED.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn worker_priority(lifted: bool) {
+    #[cfg(windows)]
+    // SAFETY: the pseudo-handle is the current thread.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        SetThreadPriority(GetCurrentThread(), if lifted { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_BELOW_NORMAL });
+    }
+    #[cfg(not(windows))]
+    let _ = lifted;
+}
 
 #[derive(Clone, Copy)]
 struct BlockedWinner {
@@ -542,6 +591,7 @@ unsafe impl Send for Lane {}
 /// A read a worker runs.
 struct Job {
     lane: u64,
+    class: usize,
     seq: u64,
     request: Request,
     /// Its destination ([`Command::Read`]), taken when it has run.
@@ -675,14 +725,8 @@ fn depth_now() -> (usize, usize) {
 /// A worker: runs the next read of the most deserving queue.
 fn work(scheduler: &'static Scheduler) {
     crate::modules::placement::slow_thread();
-    #[cfg(windows)]
-    // SAFETY: pseudo-handle is valid for the current thread; keep decompression below title threads.
-    unsafe {
-        windows_sys::Win32::System::Threading::SetThreadPriority(
-            windows_sys::Win32::System::Threading::GetCurrentThread(),
-            windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
-        );
-    }
+    // Decompression stays below the title's threads, but for [`Lift`].
+    worker_priority(false);
     let mut lanes = scheduler.lock();
     loop {
         let Some(mut job) = lanes.start() else {
@@ -691,6 +735,7 @@ fn work(scheduler: &'static Scheduler) {
         };
         drop(lanes);
         stats::started(job.queued);
+        let lift = Lift::new(job.class);
         let result = execute(&job.request, job.into.as_ref());
         // Release source staging budget before synchronous mip landing so another
         // queued read can enter staging without waiting on GPU upload scheduling.
@@ -710,6 +755,7 @@ fn work(scheduler: &'static Scheduler) {
         if let Some(into) = job.into.take() {
             larp_gpu::mips::landed(into, result.is_ok());
         }
+        drop(lift);
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         lanes = scheduler.lock();
         lanes.finish(&job, result.map(drop));
@@ -808,6 +854,7 @@ impl Lanes {
         lane.clock += size;
         Some(Job {
             lane: id,
+            class,
             seq,
             request,
             into,
@@ -1923,6 +1970,15 @@ mod queue_tests {
         add_ref_instance(array);
         unsafe { &*array }.state.entries[index as usize].store(E_PENDING, Ordering::Release);
         Command::Status(Status { array, index, submitted: Stamp::now() })
+    }
+
+    #[test]
+    fn at_most_two_workers_are_lifted() {
+        assert!(Lift::take(0).is_none() && Lift::take(2).is_none());
+        let (a, b) = (Lift::take(REALTIME), Lift::take(REALTIME));
+        assert!(a.is_some() && b.is_some() && Lift::take(REALTIME).is_none());
+        drop(a);
+        assert!(Lift::take(REALTIME).is_some());
     }
 
     #[test]

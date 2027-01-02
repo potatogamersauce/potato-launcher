@@ -185,6 +185,36 @@ const LAYOUT_DIRECT_COPY_SOURCE: u32 = 22;
 const LAYOUT_DIRECT_COPY_DEST: u32 = 23;
 const LAYOUT_DISPLAYED: u32 = 31;
 
+/// Whether direct-queue UAV transitions are translated like general UAV transitions.
+/// Set `LARP_TWIN_DIRECT_UAV=0` to compare the previous behavior.
+fn twin_direct_uav() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_TWIN_DIRECT_UAV").map_or(true, |v| v.trim() != "0");
+        tracing::info!(enabled = on, "depth twins: LARP_TWIN_DIRECT_UAV setting");
+        on
+    })
+}
+
+pub(crate) fn is_uav_layout(layout: u32) -> bool {
+    twin_uav(layout, twin_direct_uav())
+}
+
+fn twin_uav(layout: u32, direct: bool) -> bool {
+    layout == LAYOUT_UNORDERED_ACCESS || (direct && layout == LAYOUT_DIRECT_UNORDERED_ACCESS)
+}
+
+/// Whether a depth twin needs a copy before or after this transition.
+fn twin_copy_direction(from: u32, to: u32, flags: u32, direct: bool) -> Option<bool> {
+    if twin_uav(to, direct) && !twin_uav(from, direct) && from != LAYOUT_UNDEFINED && flags & 1 == 0 {
+        Some(true)
+    } else if twin_uav(from, direct) && !twin_uav(to, direct) && to != LAYOUT_UNDEFINED && flags & 1 == 0 {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// The sync bits the title's sync mapping gives (`gctx_state_code_to_barrier_sync`
 /// 0x144E3A780; the title's global barrier ORs pending ones): ALL,
 /// INDEX_INPUT, VERTEX_SHADING, PIXEL_SHADING, DEPTH_STENCIL, RENDER_TARGET,
@@ -367,7 +397,7 @@ fn side_with(layout: u32, access: u32, sync: u32, depth_unordered: bool, skip_co
     let with_copy = |sync: u32| if sync & SYNC_ALL != 0 || sync == SYNC_NONE { sync } else { sync | SYNC_COPY };
     let (layout, access, sync) = match layout {
         LAYOUT_DISPLAYED => (LAYOUT_COMMON, ACCESS_COMMON, SYNC_ALL),
-        LAYOUT_UNORDERED_ACCESS if depth_unordered => {
+        layout if depth_unordered && twin_uav(layout, twin_direct_uav()) => {
             if access == ACCESS_NO_ACCESS {
                 (LAYOUT_COMMON, access, sync)
             } else {
@@ -677,12 +707,41 @@ pub(crate) fn record_twin_uav(list: &HostList, texture: &ID3D12Resource) {
 /// Maps one side `(sync, access)` of a title depth+UAV barrier to a legal
 /// `(sync, access)` pair for the depth texture's colour/plane twin resting in
 /// `LAYOUT_UNORDERED_ACCESS`.
-fn twin_side(sync: u32, _access: u32) -> (u32, u32) {
-    if sync != SYNC_NONE && (sync & SYNC_ALL) == 0 && (sync & !UAV_SYNC_MASK) == 0 {
-        (sync, ACCESS_UNORDERED_ACCESS)
-    } else {
-        (SYNC_ALL, ACCESS_UNORDERED_ACCESS)
+fn twin_narrow_sync() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_TWIN_NARROW_SYNC").map_or(true, |v| {
+            let s = v.trim().to_ascii_lowercase();
+            !matches!(s.as_str(), "0" | "off" | "false" | "no")
+        });
+        tracing::info!(enabled = on, "depth twins: narrow UAV barrier sync (LARP_TWIN_NARROW_SYNC)");
+        on
+    })
+}
+
+fn twin_side_with(sync: u32, narrow: bool) -> (u32, u32) {
+    if !narrow {
+        return if sync != SYNC_NONE && (sync & SYNC_ALL) == 0 && (sync & !UAV_SYNC_MASK) == 0 {
+            (sync, ACCESS_UNORDERED_ACCESS)
+        } else {
+            (SYNC_ALL, ACCESS_UNORDERED_ACCESS)
+        };
     }
+    const NARROW_UAV_SYNC: u32 = UAV_SYNC_MASK & !SYNC_ALL;
+    if sync == SYNC_NONE {
+        return (SYNC_NONE, ACCESS_NO_ACCESS);
+    }
+    if (sync & SYNC_ALL) == 0 {
+        let uav = sync & NARROW_UAV_SYNC;
+        if uav != 0 {
+            return (uav, ACCESS_UNORDERED_ACCESS);
+        }
+    }
+    (SYNC_ALL_SHADING | SYNC_CLEAR_UAV, ACCESS_UNORDERED_ACCESS)
+}
+
+fn twin_side(sync: u32, _access: u32) -> (u32, u32) {
+    twin_side_with(sync, twin_narrow_sync())
 }
 
 /// Merges two already-sanitized [`twin_side`] sync scopes when a single title
@@ -1234,10 +1293,24 @@ impl Read {
             }
         };
         let [from, to] = r.layout;
+        if depth_unordered && (from == LAYOUT_DIRECT_UNORDERED_ACCESS || to == LAYOUT_DIRECT_UNORDERED_ACCESS) {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                tracing::info!(from, to, enabled = twin_direct_uav(), "depth twins: direct UAV layout encountered");
+            });
+        }
+        let direct_uav = twin_direct_uav();
+        let from_uav = twin_uav(from, direct_uav);
+        let to_uav = twin_uav(to, direct_uav);
         // Lazily materialize a depth texture's UAV colour twin only when an
-        // enhanced barrier actually enters or leaves UNORDERED_ACCESS (#2420).
-        if depth_unordered && (from == LAYOUT_UNORDERED_ACCESS || to == LAYOUT_UNORDERED_ACCESS)
-            && let Some(twin) = twin.or_else(|| crate::resource::ensure_twin(resource))
+        // enhanced barrier actually enters UNORDERED_ACCESS (#2420), or touch
+        // an already-materialized twin leaving UNORDERED_ACCESS.
+        if depth_unordered && (from_uav || to_uav)
+            && let Some(twin) = if to_uav {
+                twin.or_else(|| crate::resource::ensure_twin(resource))
+            } else {
+                twin
+            }
         {
             twin.used();
             if crate::cardzones::times() {
@@ -1253,13 +1326,8 @@ impl Read {
             } else {
                 self.take(Global { sync: r.sync, access: r.access });
             }
-            if to == LAYOUT_UNORDERED_ACCESS
-                && !matches!(from, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED)
-                && r.flags & 1 == 0
-            {
-                self.twins.push((true, at, twin, r.sub));
-            } else if from == LAYOUT_UNORDERED_ACCESS && !matches!(to, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED) {
-                self.twins.push((false, at, twin, r.sub));
+            if let Some(into_twin) = twin_copy_direction(from, to, r.flags, twin_direct_uav()) {
+                self.twins.push((into_twin, at, twin, r.sub));
             }
         }
         if self.direct && zeroes(r, &copy.texture) {
@@ -1684,6 +1752,45 @@ pub(crate) fn wait_copy_buffer_after(list: &HostList, resource: &ID3D12Resource,
     }
     let b = Buffer::of(resource, [SYNC_COPY, SYNC_ALL], [access_before, ACCESS_COMMON]);
     record(&list.list7, &[], &[b], &[]);
+}
+
+/// Narrow Enhanced `D3D12_GLOBAL_BARRIER` emitted before dynamic ray-tracing
+/// acceleration-structure builds and position-copy dispatches (`crate::rt::built`).
+/// Replaces a legacy NULL UAV barrier (which stalls every graphics/pixel/RT/depth
+/// stage) with a producer->RTAS/CS dependency.
+/// Ported from AMER v7.0.0 (GPL-3.0-or-later, Moriz Brasco).
+pub(crate) const PRE_RT_BUILD_GLOBAL: Global = Global {
+    sync: [
+        SYNC_ALL_SHADING | SYNC_BUILD_RTAS | SYNC_COPY,
+        SYNC_COMPUTE_SHADING | SYNC_BUILD_RTAS,
+    ],
+    access: [
+        ACCESS_UNORDERED_ACCESS | ACCESS_RTAS_WRITE | ACCESS_COPY_DEST,
+        ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE | ACCESS_RTAS_READ | ACCESS_RTAS_WRITE,
+    ],
+};
+
+/// `LARP_PRE_RT_BUILD_NARROW`: defaults on; `0`/`off`/`false`/`no` restores the
+/// legacy NULL UAV barrier before dynamic RTAS builds.
+pub(crate) fn pre_rt_build_narrow() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_PRE_RT_BUILD_NARROW").map_or(true, |v| {
+            let s = v.trim().to_ascii_lowercase();
+            !matches!(s.as_str(), "0" | "off" | "false" | "no")
+        });
+        tracing::info!(enabled = on, "barriers: narrow pre-RTAS-build barrier (LARP_PRE_RT_BUILD_NARROW)");
+        on
+    })
+}
+
+/// Records [`PRE_RT_BUILD_GLOBAL`] on `list` before dynamic RTAS builds/copies.
+pub(crate) fn wait_before_rt_build(list: &HostList) {
+    flush(list);
+    list.noted_barrier();
+    #[cfg(feature = "diagnostics")]
+    list.note_op(|| "wait (ours, before dynamic RTAS build): narrow global barrier".to_owned());
+    record(&list.list7, &[PRE_RT_BUILD_GLOBAL], &[], &[]);
 }
 
 /// Whether `shadow` may be placed in the aliased pool heap (`crate::poolheap`),
@@ -3105,6 +3212,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn direct_uav_depth_twins_copy_in_and_out() {
+        let srv = LAYOUT_SHADER_RESOURCE;
+        let uav = LAYOUT_UNORDERED_ACCESS;
+        let direct = LAYOUT_DIRECT_UNORDERED_ACCESS;
+        assert_eq!(twin_copy_direction(srv, direct, 0, true), Some(true));
+        assert_eq!(twin_copy_direction(direct, srv, 0, true), Some(false));
+        assert_eq!(twin_copy_direction(direct, srv, 1, true), None);
+        assert_eq!(twin_copy_direction(uav, direct, 0, true), None);
+        assert_eq!(twin_copy_direction(direct, uav, 0, true), None);
+        assert_eq!(twin_copy_direction(LAYOUT_UNDEFINED, direct, 1, true), None);
+        assert_eq!(twin_copy_direction(srv, direct, 0, false), None);
+        assert_eq!(twin_copy_direction(srv, uav, 0, false), Some(true));
+        assert_eq!(twin_copy_direction(uav, srv, 0, false), Some(false));
+        assert_eq!(twin_copy_direction(uav, srv, 1, false), None);
+    }
+
+    #[test]
+    fn twin_side_narrow_strips_depth_sync_and_never_emits_sync_all() {
+        assert_eq!(twin_side_with(SYNC_COMPUTE_SHADING, true), (SYNC_COMPUTE_SHADING, ACCESS_UNORDERED_ACCESS));
+        assert_eq!(
+            twin_side_with(SYNC_DEPTH_STENCIL | SYNC_COMPUTE_SHADING, true),
+            (SYNC_COMPUTE_SHADING, ACCESS_UNORDERED_ACCESS),
+        );
+        assert_eq!(
+            twin_side_with(SYNC_DEPTH_STENCIL, true),
+            (SYNC_ALL_SHADING | SYNC_CLEAR_UAV, ACCESS_UNORDERED_ACCESS),
+        );
+        assert_eq!(
+            twin_side_with(SYNC_ALL, true),
+            (SYNC_ALL_SHADING | SYNC_CLEAR_UAV, ACCESS_UNORDERED_ACCESS),
+        );
+        assert_eq!(twin_side_with(SYNC_NONE, true), (SYNC_NONE, ACCESS_NO_ACCESS));
+        assert_eq!(twin_side_with(SYNC_DEPTH_STENCIL, false), (SYNC_ALL, ACCESS_UNORDERED_ACCESS));
+    }
+
+    #[test]
     fn sync_none_is_kept_only_with_no_access() {
         let cases = [
             (LAYOUT_SHADER_RESOURCE, ACCESS_SHADER_RESOURCE, false),
@@ -4005,6 +4148,18 @@ mod tests {
 
         // Out-of-bounds subresource returns None
         assert_eq!(resolve_subresource_layout(shape, LAYOUT_COMMON, entries, 12), None);
+    }
+
+    #[test]
+    fn pre_rt_build_global_barrier_is_narrow_and_spec_legal() {
+        let g = PRE_RT_BUILD_GLOBAL;
+        assert!(g.global_takes(), "PRE_RT_BUILD_GLOBAL must be valid as D3D12_GLOBAL_BARRIER");
+        assert_eq!(g.sync[0] & SYNC_ALL, 0);
+        assert_eq!(g.sync[1] & SYNC_ALL, 0);
+        assert_ne!(g.sync[0] & SYNC_BUILD_RTAS, 0);
+        assert_ne!(g.sync[1] & SYNC_BUILD_RTAS, 0);
+        assert_ne!(g.access[0] & ACCESS_UNORDERED_ACCESS, 0);
+        assert_ne!(g.access[1] & ACCESS_RTAS_READ, 0);
     }
 
 }

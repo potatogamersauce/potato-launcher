@@ -665,6 +665,17 @@ struct Bindings {
     flight: FlightBinds,
 }
 
+/// The key that opens the settings menu: F10, or what `LARP_MENU_KEY` says, which the launcher sets where a mod has F10.
+pub(super) fn menu_vk() -> u8 {
+    static KEY: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *KEY.get_or_init(|| std::env::var("LARP_MENU_KEY").ok().and_then(|said| menu_vk_of(&said)).unwrap_or(0x79))
+}
+
+/// `F1` to `F12`, Insert or Home; anything else is not taken.
+fn menu_vk_of(said: &str) -> Option<u8> {
+    parse_vk(&said.trim().to_ascii_uppercase()).filter(|vk| matches!(vk, 0x70..=0x7B | 0x2D | 0x24))
+}
+
 fn parse_vk(name: &str) -> Option<u8> {
     let s = name.trim().to_ascii_uppercase();
     if s.len() == 1 {
@@ -3224,7 +3235,7 @@ pub fn handle_window_message(
         wm::WM_SYSKEYDOWN => {
             // On Windows, F10 delivers WM_SYSKEYDOWN rather than WM_KEYDOWN.
             // Release capture when opening the menu and mark it to re-capture on close.
-            if wparam == 0x79 /* VK_F10 */ && owns_capture(target) && !menu_open {
+            if wparam == usize::from(menu_vk()) && owns_capture(target) && !menu_open {
                 set_capture(hwnd, false);
                 MENU_CAPTURE.store(MENU_CAP_F10_PENDING, Ordering::Relaxed);
             }
@@ -3235,7 +3246,7 @@ pub fn handle_window_message(
             // F6 toggles cursor capture, F8 cycles vehicle camera auto-center when hooked,
             // F11 toggles the analog trigger keys, and '[' / ']' adjust look sensitivity live.
             let is_repeat = (lparam & (1 << 30)) != 0;
-            if wparam == 0x79 /* VK_F10 */ {
+            if wparam == usize::from(menu_vk()) {
                 if owns_capture(target) && !menu_open {
                     set_capture(hwnd, false);
                     MENU_CAPTURE.store(MENU_CAP_F10_PENDING, Ordering::Relaxed);

@@ -19,8 +19,15 @@ class Release
     public string Page { get { return "https://github.com/" + Repo + "/releases/tag/v" + Version; } }
     public static bool Wanted { get { return App.Get("potato", "check_updates", "1") == "1"; } }
 
+    /// Normalizes 2-part and 3-part tags (e.g. "6.0" and "6.0.0") so comparisons never misorder.
+    public static Version Norm(string ver)
+    {
+        var v = new Version(ver);
+        return new Version(v.Major, v.Minor, v.Build < 0 ? 0 : v.Build);
+    }
+
     /// The newest release if it is newer than this version, else null.
-    public static Release Look() { var r = Read(Parse<Dictionary<string, object>>(Ask(From ?? "https://api.github.com/repos/" + Repo + "/releases/latest"))); return new Version(r.Version) > new Version(App.Version) ? r : null; }
+    public static Release Look() { var r = Read(Parse<Dictionary<string, object>>(Ask(From ?? "https://api.github.com/repos/" + Repo + "/releases/latest"))); return Norm(r.Version) > Norm(App.Version) ? r : null; }
     /// The versions before this one that can be put back, newest first. 5.0 is left out: it cannot look for updates, and its game can crash.
     public static List<Release> Earlier()
     {
@@ -30,24 +37,43 @@ class Release
             object o; if (j.TryGetValue("draft", out o) && true.Equals(o) || j.TryGetValue("prerelease", out o) && true.Equals(o)) continue;
             try { all.Add(Read(j)); } catch (InvalidDataException) { } // a release that is no version of Potato
         }
-        return all.Where(r => r.Setup != null && new Version(r.Version) < new Version(App.Version) && new Version(r.Version) >= new Version(5, 0, 1)).OrderByDescending(r => new Version(r.Version)).ToList();
+        return all.Where(r => r.Setup != null && Norm(r.Version) < Norm(App.Version) && Norm(r.Version) >= new Version(5, 0, 1)).OrderByDescending(r => Norm(r.Version)).ToList();
     }
     internal static T Parse<T>(string text) { return new JavaScriptSerializer { MaxJsonLength = 8 << 20 }.Deserialize<T>(text); }
     internal static string Ask(string url)
     {
         ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; var q = WebRequest.Create(url); q.Timeout = 15000;
-        var w = q as HttpWebRequest; if (w != null) { w.UserAgent = "Potato"; w.Accept = "application/vnd.github+json"; w.ReadWriteTimeout = 15000; }
+        var w = q as HttpWebRequest; if (w != null) { w.UserAgent = "Potato/6.0.1"; w.Accept = "application/vnd.github+json"; w.ReadWriteTimeout = 15000; }
         using (var a = q.GetResponse()) using (var s = new StreamReader(a.GetResponseStream())) return s.ReadToEnd();
+    }
+    static string ShaFromSums(string url, string fileName)
+    {
+        try
+        {
+            foreach (var line in Ask(url).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var m = Regex.Match(line.Trim(), @"^([0-9a-fA-F]{64})\s+\*?(.+)$");
+                if (m.Success && string.Equals(Path.GetFileName(m.Groups[2].Value.Trim()), fileName, StringComparison.OrdinalIgnoreCase))
+                    return m.Groups[1].Value.ToUpperInvariant();
+            }
+        }
+        catch { }
+        return null;
     }
     static Release Read(Dictionary<string, object> j)
     {
         object o; string tag = j.TryGetValue("tag_name", out o) ? o as string : null;
         var m = Regex.Match(tag ?? "", @"^v?(\d+\.\d+(\.\d+)?)$"); if (!m.Success) throw new InvalidDataException("The release has no version Potato can read.");
         var r = new Release { Version = m.Groups[1].Value }; DateTime day; if (j.TryGetValue("published_at", out o) && DateTime.TryParse(o as string, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out day)) r.Day = day;
-        foreach (var x in ((IEnumerable)j["assets"]).Cast<Dictionary<string, object>>().Where(x => (string)x["name"] == File_))
+        var assets = j.ContainsKey("assets") && j["assets"] is IEnumerable ? ((IEnumerable)j["assets"]).Cast<Dictionary<string, object>>().ToList() : new List<Dictionary<string, object>>();
+        string sumsUrl = assets.Where(x => string.Equals(x["name"] as string, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)).Select(x => x["browser_download_url"] as string).FirstOrDefault(u => u != null && (From != null || u.StartsWith("https://github.com/" + Repo + "/releases/download/", StringComparison.Ordinal)));
+        foreach (var x in assets.Where(x => string.Equals(x["name"] as string, File_, StringComparison.OrdinalIgnoreCase)))
         {
             string at = x["browser_download_url"] as string, sum = x.TryGetValue("digest", out o) ? o as string : null; var d = Regex.Match(sum ?? "", "^sha256:([0-9a-fA-F]{64})$");
-            if (d.Success && at != null && (From != null || at.StartsWith("https://github.com/" + Repo + "/releases/download/", StringComparison.Ordinal))) { r.Setup = at; r.Sha = d.Groups[1].Value.ToUpperInvariant(); r.Size = Convert.ToInt64(x["size"]); }
+            bool allowedUrl = at != null && (From != null || at.StartsWith("https://github.com/" + Repo + "/releases/download/", StringComparison.Ordinal));
+            if (!allowedUrl) continue;
+            string sha = d.Success ? d.Groups[1].Value.ToUpperInvariant() : (sumsUrl != null ? ShaFromSums(sumsUrl, File_) : null);
+            if (sha != null) { r.Setup = at; r.Sha = sha; r.Size = Convert.ToInt64(x["size"]); }
         }
         return r;
     }

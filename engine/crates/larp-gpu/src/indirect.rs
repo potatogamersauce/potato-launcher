@@ -576,24 +576,109 @@ pub(crate) enum Bound {
 /// The programs whose indirect dispatches can pass [`PART`] groups in x
 /// purely from scene content (independent of render resolution): always
 /// executed in parts ([`bound_split`]). By hash, in order.
+///
+/// The lamps' shadows are here at every quality: executed as made, a trace of more than 65,535
+/// groups stops there, and as its list goes down the screen row by row, lamps then lit only what
+/// is above a straight line. `LARP_SPLIT_LAMPS=0`: only the two that were split before.
+/// (Names and bounds of the others: Tequila's and Darner's `indirect.rs`, GPL-3.0-or-later.)
 const OVER_CONTENT: &[&str] = &[
+    "002e93a6cc2aa355", // Lamp shadow trace (1/2 rate): by content; .interface group-base
+    "04e36794ef6fdf63", // CS_DenoiseShadowMask: by content
+    "07c93bfb77fecebb", // Lamp shadow trace (packed): by content; .interface group-base
+    "0873f80dd84a3c5c", // The shadow rays (mixed): by content
+    "0e64f14fae060d04", // Lamp shadow trace (1/4 rate): by content; .interface group-base
     "0ea6fac38d096770", // DenoiseShadowMaskLDSPacked: by content
+    "0f303afc7d91c03a", // TrailMapBlitBlurCombineFade_indirect: 65,536 at any size
+    "1963cfb471a3cf19", // CS_DenoiseShadowMaskPacked: by content
+    "4e816e1ef600ddcf", // TraceShadowRays_Fullres: by content
+    "51ada146938b49a2", // The shadow rays (shared): by content
     "559d9f0184e15fe3", // TraceShadowRays_Checkerboard: by content
+    "697f2629f7dc5be0", // The voxel rays (binned): by content
+    "96ccb14ef981fd85", // Lamp shadow trace (1/8 rate): by content; .interface group-base
+    "a7ea75e2653e54d1", // CS_DenoiseShadowMaskLDS: by content
+    "b1eb5db361c10621", // Lamp shadow blur (unpacked): by content
+    "c07823591d4c66c0", // Lamp shadow blur (packed): by content
+    "dbdbf36298727135", // Lamp shadow trace (full rate): by content; .interface group-base
+    "e6ac855a4cddb16d", // CS_TraceShadowRays_ScreenSpaceOnlyCheckerboard: by content
+    "eb9a057a81d18c42", // CS_TraceShadowRays_ScreenSpaceOnlyFullRes: by content
 ];
 
 /// The programs whose indirect dispatches can pass [`PART`] groups in x
 /// only at render resolutions above 1920x1080 (at <= 1920x1080 their max
 /// group count is <= 65,280 < 65,535). By hash, in order.
 const OVER_SCREEN: &[&str] = &[
+    "03e3e26783a5799b", // CS_RayBudgeting_Cull_RayBinning: 129,600 at 2160p full-res
+    "049459e0c78e0d50", // CS_RayPrePass_Water: 129,600 at 2160p full-res
+    "068786c4b7e04851", // The alpha temporal resolve (another form): 129,600 at 2160p
+    "08e50a381bf0a55d", // RaytraceVBuffer_RayBinning_ShaderBinning_Shared: as 0fa0a1fcb90a8d21
+    "09a73f5bcb3ee2e8", // CS_RayBudgeting_Fill: 129,600 at 2160p full-res
+    "0fa0a1fcb90a8d21", // RaytraceVBuffer_ShaderBinning: 259,200 at 2160p full-res
+    "0ffd3b911e35e7d0", // TemporalResolve1_Opaque_FrameStatistics: 129,600 at 2160p full-res
+    "1069ceb574bc92ca", // The plain alpha resolve, with Ray Reconstruction: 129,600 at 2160p
+    "11276d0c8bbe180a", // CS_RayPrePass_Water_SSR: 129,600 at 2160p full-res
+    "1250dc0656b3c091", // RTShadowTrace32TemporalHQ_Tiled (1 RPP): 129,600 at 2160p
+    "1a90e86251be0059", // IndirectApplyDiffusionInScattering: 58,320 at 2160p Quality, ~130,000 native
     "1f1fbd86759b3da2", // ProjDecalReduceClassification_Scalarized: 129,600 at 2160p (32,400 at 1080p)
+    "2d16a9b30ad8b6bb", // CS_BilateralBlurAndUpdateHistory: 129,600 at 2160p full-res
     "2dc364df5d3278b8", // FinalGather_0_1_1_0: 115,200 at 1440p (<= 64,800 at 1080p)
+    "3257f01e42c55983", // CS_ResolveVBuffer_Voxels: 259,200 at 2160p full-res
     "34992f2b65a789a5", // TemporalResolve1_Alpha: 129,600 at 2160p (32,400 at 1080p)
+    "3592426e3e9142d8", // Primary_GatherVBuffer_WithFar: as aeb93e0888250bd3
+    "36f04a4ed0ad1d9b", // GatherAlphaVBuffer_WithFar: as aeb93e0888250bd3
+    "381b0f5373ee35d4", // CS_ResolveVBuffer: 259,200 at 2160p full-res
+    "381ef16494cc782d", // RaytraceVBuffer_ShaderBinning_WithFar: 259,200 at 2160p full-res
+    "3b91b8b7fbd36f87", // CS_ResolveGBuffer_Water: 259,200 at 2160p full-res
+    "3c9d23fa83d63d43", // The opaque temporal resolve (second form): 129,600 at 2160p
+    "3d121c93c7f9a057", // GatherAlphaVBuffer: as aeb93e0888250bd3
+    "4031c6c05fa7ec48", // The plain opaque resolve, with Ray Reconstruction: 129,600 at 2160p
+    "41d9434155880e8a", // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed: as 0fa0a1fcb90a8d21
+    "441c0b3940ddfa2d", // The plain water resolve, with Ray Reconstruction: 129,600 at 2160p
+    "526c84818961beb6", // The voxel rays: 115,200 at 1440p
+    "534b3645dd344ab2", // RTShadowTrace32HQ_TiledFarOnly (1 RPP): 129,600 at 2160p
+    "5bd8c98d531f1ffb", // The opaque upscale: 129,600 at 2160p
+    "5dc3b25986622949", // The transmission volumetrics: 129,600 at 2160p
+    "6547aeeef562cc81", // TemporalResolve1_Opaque: 129,600 at 2160p full-res
+    "6d7fe7745ab9c6d8", // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar: as 0fa0a1fcb90a8d21
+    "6f225b641c5b0708", // The transmission volumetrics (local lights): 129,600 at 2160p
+    "6fad2980c2774c90", // CS_UpdateHistory: 129,600 at 2160p full-res
+    "70b205a9bd63b9f0", // The alpha upscale: 129,600 at 2160p
+    "7168dd781ca7efb9", // CS_RayPrePass_Opaque_SSR: 129,600 at 2160p full-res
     "71883e40620a567a", // TemporalResolve2_Opaque_FrameStatistics: 129,600 at 2160p (32,400 at 1080p)
+    "731a39171b568298", // IndirectApplyDiffusionInScattering_HeatHaze: as 1a90e86251be0059
+    "780546beec578f2c", // The water temporal resolve (another form): 129,600 at 2160p
+    "813783478ebb80e6", // RTShadowTrace32TemporalHQ_TiledFarOnly (1 RPP): 129,600 at 2160p
+    "81c535cf85fd9fd5", // The plain opaque resolve without frame statistics: 129,600 at 2160p
+    "8673201660135e58", // CS_DeferredFallbacksWater_SkyProbe: 129,600 at 2160p full-res
+    "88def822f75bd744", // CS_RayBudgeting_Cull: 129,600 at 2160p full-res
+    "89ed0b981f99573c", // CS_ResolveVolumetrics: 129,600 at 2160p full-res
+    "8e5d070d8d4793ea", // RaytraceVBuffer_RayBinning_ShaderBinning_Shared_WithFar: as 0fa0a1fcb90a8d21
     "940c2635dc1312f4", // FinalGather_1_1_1_0: 115,200 at 1440p (<= 64,800 at 1080p)
+    "9a33a94e28209a2f", // CS_TemporalResolve2_Water: 129,600 at 2160p full-res
+    "a1e398046e064c21", // The water upscale with blur: 129,600 at 2160p
+    "a41f0b553a07e79d", // RTShadowTrace32TemporalHQ_OneOver2RPP_TiledFarOnly: 86,400 at 5120x2160
+    "a6478bc7f3711c07", // CS_ResolveGBuffer_Opaque: 259,200 at 2160p full-res
+    "aeb93e0888250bd3", // Primary_GatherVBuffer: a group for 32 rays, 259,200 at 2160p full-res
+    "b1ef93ea4cf24e66", // The opaque upscale (another form): 129,600 at 2160p
+    "b7953a05b189dfc1", // CS_DeferredFallbacksAlpha_SkyProbe: 129,600 at 2160p full-res
     "b96880482a17f632", // ProjDecalReduceClassification_Vectorized
+    "bb85ae39b74872a7", // CS_ResolveGBuffer_Alpha: 259,200 at 2160p full-res
+    "c2e79432ea3aa5fe", // The opaque upscale (another form): 129,600 at 2160p
     "c4183d3cbee28e8e", // ProjDecalResolve_Vectorized
+    "c6e25bcbf786246b", // The opaque upscale (another form): 129,600 at 2160p
+    "c7fd991b910dc7fe", // The transmission volumetrics' temporal pass: 129,600 at 2160p
     "cad2edef5ecea3ba", // Transmission: 129,600 at 2160p (32,400 at 1080p)
+    "cdaa46da629ca631", // TemporalResolve1_Water: 129,600 at 2160p full-res
+    "d2b169b82f67ec5b", // CS_RayPrePass_Alpha: 129,600 at 2160p full-res
+    "dce085c07b9414b6", // CS_BilateralBlur: 129,600 at 2160p full-res
+    "dd411d22d78b3625", // CS_GenerateRayBins: 129,600 at 2160p full-res
     "e4a9f58e3acfcf7b", // ProjDecalResolve_Scalarized
+    "edb8e66237fc38e6", // CS_RayPrePass_Alpha_SSR: 129,600 at 2160p full-res
+    "efa08e9c39dd660b", // The water upscale: 129,600 at 2160p
+    "f22a76fcb967ee59", // The screen-probe rays (binned, mixed, far field): with the screen
+    "f41afb810c1e29c6", // The shader bin builder, with Ray Reconstruction: 115,200 at 1440p
+    "fb515ca95d694c18", // RTShadowTrace32HQ_Tiled (1 RPP): 129,600 at 2160p
+    "fd8393c7f4e0e3da", // CS_RayPrePass_Opaque: 129,600 at 2160p full-res
+    "ffd9788ba9fec033", // RTShadowTrace32TemporalHQ_OneOver2RPP_Tiled: 86,400 at 5120x2160
 ];
 
 /// The programs whose record's bound is read ([`Bound`]), by hash, in
@@ -691,8 +776,16 @@ pub(crate) fn bounded(hash: &str) -> Option<Bound> {
     bounded_for(hash, crate::output_mode::at_most_1080p())
 }
 
+/// What was split before 6.0.1.
+const SPLIT_BEFORE: [&str; 2] = ["0ea6fac38d096770", "559d9f0184e15fe3"];
+
+fn split_lamps() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_SPLIT_LAMPS").map_or(true, |v| v.trim() != "0"))
+}
+
 fn bounded_for(hash: &str, at_most_1080p: bool) -> Option<Bound> {
-    if OVER_CONTENT.binary_search(&hash).is_ok() {
+    if OVER_CONTENT.binary_search(&hash).is_ok() && (split_lamps() || SPLIT_BEFORE.contains(&hash)) {
         return None;
     }
     if OVER_SCREEN.binary_search(&hash).is_ok() {

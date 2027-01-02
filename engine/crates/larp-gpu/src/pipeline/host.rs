@@ -10,8 +10,8 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock, RwLock, Weak};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock, Weak};
 
 use larp_shader::emit::{ROOT_CBV_SPACE, SAMPLER_SPACE, USER_DATA_SPACE};
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
@@ -1123,6 +1123,91 @@ fn dedup_or_create(
     Ok(LIVE_PSOS.insert_or_get(device_raw, name.to_owned(), Arc::new(pso)))
 }
 
+/// Serializes the first `SetPipelineState` of each host PSO across threads
+/// (adapted from Tequila v1.0.0, GPL-3.0-or-later).
+///
+/// With deferred lists several recording threads can bind the same new PSO at
+/// the same moment, triggering a driver race (`0xC0000409` in `nvwgf2umx.dll`
+/// or faults on other vendors). One thread binds first under a striped lock
+/// while other callers for that PSO wait; every later bind skips the lock with
+/// a single acquire load. `LARP_PSO_FIRST_BIND_LOCK=0` turns this off.
+#[derive(Default)]
+pub(crate) struct FirstBind(AtomicBool);
+
+const FIRST_BIND_STRIPES: usize = 64;
+
+static FIRST_BIND_LOCKS: [Mutex<()>; FIRST_BIND_STRIPES] =
+    [const { Mutex::new(()) }; FIRST_BIND_STRIPES];
+
+fn first_bind_lock_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_first_bind_lock(std::env::var("LARP_PSO_FIRST_BIND_LOCK").ok().as_deref()))
+}
+
+fn parse_first_bind_lock(raw: Option<&str>) -> bool {
+    !raw.map(str::trim).is_some_and(|v| {
+        ["0", "off", "false", "no"].iter().any(|off| v.eq_ignore_ascii_case(off))
+    })
+}
+
+fn first_bind_stripe(key: usize) -> usize {
+    let mixed = (key as u64 >> 4).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (mixed >> 58) as usize & (FIRST_BIND_STRIPES - 1)
+}
+
+impl FirstBind {
+    #[inline]
+    pub(crate) fn run<R>(&self, key: usize, bind: impl FnOnce() -> R) -> R {
+        self.run_if(first_bind_lock_enabled, key, bind)
+    }
+
+    #[inline]
+    fn run_if<R>(&self, enabled: impl FnOnce() -> bool, key: usize, bind: impl FnOnce() -> R) -> R {
+        if self.0.load(Ordering::Acquire) || !enabled() {
+            return bind();
+        }
+        self.run_locked(key, bind)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn run_locked<R>(&self, key: usize, bind: impl FnOnce() -> R) -> R {
+        let _held = FIRST_BIND_LOCKS[first_bind_stripe(key)].lock().unwrap_or_else(|e| e.into_inner());
+        if self.done() {
+            drop(_held);
+            return bind();
+        }
+        let result = bind();
+        self.0.store(true, Ordering::Release);
+        result
+    }
+
+    #[inline]
+    fn done(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// The sun-tile depth pass and classifier can misclassify whole 16x16 tiles
+/// with promoted bindings across GPU vendors (`LARP_SUN_TILE_LEAN`, default
+/// **OFF** to prevent 16x16 blocky interior light tiles; `1`/`on`/`true`/`yes`
+/// opts in).
+fn sun_tile_lean_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_sun_tile_lean(std::env::var("LARP_SUN_TILE_LEAN").ok().as_deref()))
+}
+
+fn parse_sun_tile_lean(raw: Option<&str>) -> bool {
+    raw.map(str::trim).is_some_and(|v| {
+        ["1", "on", "true", "yes"].iter().any(|on| v.eq_ignore_ascii_case(on))
+    })
+}
+
+fn sun_tile_lean_compute_guard(shaders: &[Arc<Shader>]) -> bool {
+    const SUN_TILE_HASHES: [&str; 2] = ["2f03a2df10503cef", "9991e29feaa26e3e"];
+    matches!(shaders, [cs] if cs.stage == "compute" && SUN_TILE_HASHES.contains(&cs.hash.as_str()))
+}
+
 pub(crate) struct HostPipeline {
     /// A compute pipeline (else graphics).
     pub(crate) compute: bool,
@@ -1161,6 +1246,8 @@ pub(crate) struct HostPipeline {
     /// What the card's time spent in it goes under (`crate::cardzones::pipeline`): made at its
     /// first mark and kept for the run.
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
+    /// Per-PSO first-bind guard (`LARP_PSO_FIRST_BIND_LOCK`).
+    pub(crate) first_bind: FirstBind,
 }
 
 // SAFETY: D3D12 pipeline state and root signature COM objects are free-threaded;
@@ -1335,7 +1422,14 @@ impl HostPipeline {
             .map(|(&(s, vis, q), pk)| (s, vis, q, pk))
             .collect();
 
-        let (params, _ranges, bound) = bindings_with_prune(&stages_pruned, fallback)?;
+        let sun_tile_lean = sun_tile_lean_enabled() && sun_tile_lean_compute_guard(shaders);
+        if sun_tile_lean {
+            static LOGGED: OnceLock<()> = OnceLock::new();
+            LOGGED.get_or_init(|| {
+                tracing::info!(?shaders, "sun-tile guard active: using unpromoted bindings (LARP_SUN_TILE_LEAN)");
+            });
+        }
+        let (params, _ranges, bound) = bindings_with_prune(&stages_pruned, fallback, sun_tile_lean)?;
         // The translation each stage runs (matching `bound`, including specialized variants)
         // and its DXIL bytes kept alive until pipeline creation finishes.
         let picked: Vec<&Translated> = bound.iter().map(Stage::translated).collect();
@@ -1451,8 +1545,10 @@ impl HostPipeline {
                                 )
                             })
                             .transpose()?;
-                        host.device
-                            .CreateComputePipelineState(&*with_cached(&desc, cached, |d, c| d.CachedPSO = c))
+                        crate::pipeset::with_turn(|| {
+                            host.device
+                                .CreateComputePipelineState(&*with_cached(&desc, cached, |d, c| d.CachedPSO = c))
+                        })
                     },
                 )
             });
@@ -1498,6 +1594,7 @@ impl HostPipeline {
                 sample_mask: u32::MAX,
                 quad_stage: false,
                 card_name: std::sync::OnceLock::new(),
+                first_bind: FirstBind::default(),
             });
         }
         let Some(g) = g else {
@@ -1581,6 +1678,7 @@ impl HostPipeline {
                 sample_mask: g.sample_mask,
                 quad_stage: quad_stage.is_some(),
                 card_name: std::sync::OnceLock::new(),
+                first_bind: FirstBind::default(),
             });
         }
 
@@ -1671,7 +1769,9 @@ impl HostPipeline {
                             )
                         })
                         .transpose()?;
-                    host.device.CreateGraphicsPipelineState(&*with_cached(desc, cached, |d, c| d.CachedPSO = c))
+                    crate::pipeset::with_turn(|| {
+                        host.device.CreateGraphicsPipelineState(&*with_cached(desc, cached, |d, c| d.CachedPSO = c))
+                    })
                 },
             )
         };
@@ -1756,6 +1856,7 @@ impl HostPipeline {
             sample_mask: g.sample_mask,
             quad_stage: quad_stage.is_some(),
             card_name: std::sync::OnceLock::new(),
+            first_bind: FirstBind::default(),
             state: {
                 let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);
                 let face = |f: &D3D12_DEPTH_STENCILOP_DESC| {
@@ -1846,7 +1947,7 @@ fn stream_pipeline<S>(
         kind,
         |cached| match cached {
             // SAFETY: the stream holds whole subobjects pointing at live data.
-            None => unsafe { device.CreatePipelineState(&desc) },
+            None => crate::pipeset::with_turn(|| unsafe { device.CreatePipelineState(&desc) }),
             Some(_) => {
                 let mut with = Cached {
                     // SAFETY: subobjects of plain data and borrowed
@@ -1859,7 +1960,7 @@ fn stream_pipeline<S>(
                     pPipelineStateSubobjectStream: std::ptr::from_mut(&mut with).cast(),
                 };
                 // SAFETY: as above; the cached blob outlives the call.
-                unsafe { device.CreatePipelineState(&desc) }
+                crate::pipeset::with_turn(|| unsafe { device.CreatePipelineState(&desc) })
             }
         },
     )
@@ -2049,14 +2150,19 @@ fn bindings(
     stages: &[(&Arc<Shader>, D3D12_SHADER_VISIBILITY, bool)],
 ) -> Option<(Vec<D3D12_ROOT_PARAMETER1>, Vec<Box<D3D12_DESCRIPTOR_RANGE1>>, Vec<Stage>)> {
     let with_none: Vec<_> = stages.iter().map(|&(s, v, q)| (s, v, q, None)).collect();
-    bindings_with_prune(&with_none, false)
+    bindings_with_prune(&with_none, false, false)
 }
 
 fn bindings_with_prune(
     stages: &[(&Arc<Shader>, D3D12_SHADER_VISIBILITY, bool, Option<super::PruneKey>)],
     fallback: bool,
+    force_lists: bool,
 ) -> Option<(Vec<D3D12_ROOT_PARAMETER1>, Vec<Box<D3D12_DESCRIPTOR_RANGE1>>, Vec<Stage>)> {
-    let made = bindings_as(stages, &vec![false; stages.len()], fallback)?;
+    let initial_lists = vec![force_lists; stages.len()];
+    let made = bindings_as(stages, &initial_lists, fallback)?;
+    if force_lists {
+        return Some(made);
+    }
     let promoted: Vec<bool> = made.2.iter().map(|s| !s.plan.direct.is_empty() && !s.translated().replaced).collect();
     if root_dwords(&made.0) <= 64 || !promoted.contains(&true) {
         return Some(made);
@@ -2906,5 +3012,15 @@ mod direct_tests {
         assert!(!zero_gs_rect_eligible("e732a8b4bea4c0dd", true, &vs_tile, Some(&ps_bary)));
         assert!(!zero_gs_rect_eligible("e732a8b4bea4c0dd", true, &vs_tile, Some(&ps_attr_at_vert)));
         assert!(!zero_gs_rect_eligible("e732a8b4bea4c0dd", true, &vs_tile, Some(&ps_missing_attr)));
+    }
+
+    #[test]
+    fn sun_tile_lean_defaults_off() {
+        for v in [None, Some(""), Some("0"), Some("off"), Some("FALSE"), Some("no")] {
+            assert!(!parse_sun_tile_lean(v), "{v:?}");
+        }
+        for v in [Some("1"), Some("on"), Some("TRUE"), Some("yes")] {
+            assert!(parse_sun_tile_lean(v), "{v:?}");
+        }
     }
 }

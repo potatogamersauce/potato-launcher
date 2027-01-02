@@ -36,27 +36,11 @@ const SPIN_MARGIN: Duration = Duration::from_micros(1500);
 /// `(ZERO, false)` for zero waits (zero overhead when GPU-bound/uncapped),
 /// otherwise sleeps up to [`SPIN_MARGIN`] before the deadline and spins the tail.
 fn sleep_spin_split(wait: Duration) -> (Duration, bool) {
-    if wait.is_zero() {
-        (Duration::ZERO, false)
-    } else if wait > SPIN_MARGIN {
-        (wait - SPIN_MARGIN, true)
-    } else {
-        (Duration::ZERO, true)
-    }
+    crate::hiwait::split_wait(wait, SPIN_MARGIN)
 }
 
 fn wait_precise(wait: Duration) {
-    let (sleep_for, spin) = sleep_spin_split(wait);
-    if !spin {
-        return;
-    }
-    let deadline = Instant::now() + wait;
-    if !sleep_for.is_zero() {
-        std::thread::sleep(sleep_for);
-    }
-    while Instant::now() < deadline {
-        std::hint::spin_loop();
-    }
+    crate::hiwait::sleep_precise(wait);
 }
 
 struct Clock {
